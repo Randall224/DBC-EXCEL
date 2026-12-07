@@ -1,0 +1,4009 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>汽车电子 CAN 协议 DBC ⇄ 表格双向转换工作台</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --bg-card: #ffffff;
+    --bg-subtle: #f1f5f9;
+    --bg-subtle-2: #e2e8f0;
+    --bg-input: #ffffff;
+    --bg-code: #090d16;
+    --text: #0f172a;
+    --text-2: #334155;
+    --text-muted: #64748b;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --blue: #2563eb;
+    --blue-hover: #1d4ed8;
+    --blue-soft: rgba(37, 99, 235, 0.1);
+    --blue-border: rgba(37, 99, 235, 0.28);
+    --indigo: #4f46e5;
+    --indigo-hover: #4338ca;
+    --emerald: #059669;
+    --emerald-hover: #047857;
+    --emerald-soft: rgba(16, 185, 129, 0.12);
+    --emerald-border: rgba(16, 185, 129, 0.32);
+    --amber: #d97706;
+    --amber-soft: rgba(245, 158, 11, 0.12);
+    --amber-border: rgba(245, 158, 11, 0.35);
+    --rose: #e11d48;
+    --rose-soft: rgba(225, 29, 72, 0.11);
+    --rose-border: rgba(225, 29, 72, 0.32);
+    --cyan: #0891b2;
+    --cyan-soft: rgba(6, 182, 212, 0.12);
+    --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-lg: 0 12px 28px -6px rgba(15, 23, 42, 0.16);
+    --radius: 12px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  }
+
+  html.dark {
+    --bg: #020617;
+    --bg-card: #0f172a;
+    --bg-subtle: #1e293b;
+    --bg-subtle-2: #334155;
+    --bg-input: #090e1a;
+    --bg-code: #030712;
+    --text: #f1f5f9;
+    --text-2: #cbd5e1;
+    --text-muted: #94a3b8;
+    --border: #1e293b;
+    --border-strong: #334155;
+    --blue: #3b82f6;
+    --blue-hover: #2563eb;
+    --blue-soft: rgba(59, 130, 246, 0.16);
+    --blue-border: rgba(59, 130, 246, 0.35);
+    --emerald: #10b981;
+    --emerald-hover: #059669;
+    --emerald-soft: rgba(16, 185, 129, 0.15);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.16);
+    --rose: #f43f5e;
+    --rose-soft: rgba(244, 63, 94, 0.16);
+    --cyan: #22d3ee;
+    --cyan-soft: rgba(34, 211, 238, 0.14);
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --shadow-lg: 0 14px 32px -6px rgba(0, 0, 0, 0.6);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+  }
+
+  button, input, select, textarea {
+    font-family: inherit;
+    font-size: 12px;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+    border: 1px solid transparent;
+    background: none;
+    transition: all 0.15s ease;
+  }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .app-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .container-wide {
+    width: 100%;
+    max-width: 2400px;
+    margin: 0 auto;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  /* Sticky Top Header */
+  .top-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow);
+  }
+
+  .header-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .brand-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #2563eb, #06b6d4);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+  }
+
+  .brand-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .badge-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--emerald-soft);
+    color: var(--emerald);
+    border: 1px solid var(--emerald-border);
+  }
+
+  .badge-offline {
+    background: var(--blue-soft);
+    color: var(--blue);
+    border: 1px solid var(--blue-border);
+  }
+
+  .brand-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-top: 2px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .btn-subtle {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .btn-subtle:hover { background: var(--bg-subtle-2); }
+
+  .btn-amber {
+    background: var(--amber-soft);
+    border-color: var(--amber-border);
+    color: var(--amber);
+  }
+  .btn-amber:hover { filter: brightness(0.96); }
+
+  .btn-emerald {
+    background: var(--emerald);
+    color: #fff;
+  }
+  .btn-emerald:hover { background: var(--emerald-hover); }
+
+  .btn-blue {
+    background: var(--blue);
+    color: #fff;
+  }
+  .btn-blue:hover { background: var(--blue-hover); }
+
+  .btn-indigo {
+    background: var(--indigo);
+    color: #fff;
+  }
+  .btn-indigo:hover { background: var(--indigo-hover); }
+
+  .btn-rose-ghost {
+    color: var(--rose);
+    background: transparent;
+    border-color: transparent;
+    padding: 4px 8px;
+  }
+  .btn-rose-ghost:hover { background: var(--rose-soft); border-color: var(--rose-border); }
+
+  .divider-v {
+    width: 1px;
+    height: 20px;
+    background: var(--border-strong);
+    margin: 0 2px;
+  }
+
+  .encoding-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 8px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-strong);
+  }
+
+  .encoding-box select {
+    background: transparent;
+    border: none;
+    font-weight: 700;
+    color: var(--emerald);
+    outline: none;
+    cursor: pointer;
+    max-width: 145px;
+  }
+
+  /* Dropdown Menu for Sample Presets & Loaded Files (Viewport-Adaptive) */
+  .dropdown-wrap {
+    position: relative;
+    display: inline-block;
+  }
+
+  .dropdown-panel {
+    position: absolute;
+    left: 0;
+    right: auto;
+    top: calc(100% + 6px);
+    width: min(330px, calc(100vw - 24px));
+    max-height: min(420px, 72vh);
+    overflow-y: auto;
+    background: var(--bg-card);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    box-shadow: var(--shadow-lg);
+    padding: 6px;
+    z-index: 120;
+    display: none;
+  }
+  .dropdown-panel.open { display: block; }
+  .dropdown-panel.align-right { left: auto; right: 0; }
+
+  .file-dropdown-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    min-width: 210px;
+    max-width: min(440px, 75vw);
+  }
+  .file-dropdown-trigger:hover { background: var(--bg-subtle-2); }
+  .file-dropdown-trigger.has-file {
+    border-color: var(--blue-border);
+    background: var(--blue-soft);
+  }
+
+  .file-menu-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 8px;
+    transition: background 0.12s;
+  }
+  .file-menu-row:hover { background: var(--bg-subtle); }
+  .file-menu-row.active { background: var(--blue-soft); }
+
+  .file-menu-main {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px;
+    color: var(--text);
+  }
+
+  .file-type-tag {
+    font-size: 10px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    padding: 2px 6px;
+    border-radius: 5px;
+    flex-shrink: 0;
+  }
+
+  .tag-current {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--emerald);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .file-menu-del {
+    padding: 4px 7px;
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .file-menu-del:hover {
+    background: var(--rose-soft);
+    color: var(--rose);
+  }
+
+  .dropdown-header {
+    padding: 5px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 4px;
+  }
+
+  .dropdown-item {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: transparent;
+  }
+  .dropdown-item:hover { background: var(--bg-subtle); }
+
+  .dropdown-item-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  /* File Workspace Bar */
+  .sub-bar {
+    border-top: 1px solid var(--border);
+    background: var(--bg-subtle);
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .files-bar-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .file-tabs-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .bar-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .file-tab {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-card);
+    overflow: hidden;
+    transition: all 0.15s;
+  }
+  .file-tab.active {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #fff;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+  }
+
+  .file-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    color: inherit;
+    max-width: 300px;
+  }
+
+  .file-tab-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tag-latest {
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-weight: 700;
+    background: var(--emerald-soft);
+    color: var(--emerald);
+  }
+  .file-tab.active .tag-latest {
+    background: #fbbf24;
+    color: #0f172a;
+  }
+
+  .file-tab-del {
+    padding: 4px 7px;
+    border-left: 1px solid var(--border);
+    color: inherit;
+    opacity: 0.7;
+    display: inline-flex;
+    align-items: center;
+  }
+  .file-tab.active .file-tab-del { border-left-color: rgba(255,255,255,0.25); }
+  .file-tab-del:hover { opacity: 1; background: rgba(225, 29, 72, 0.85); color: #fff; }
+
+  /* Sheet & Mode Switcher Bar */
+  .sheet-mode-bar {
+    border-top: 1px solid var(--border);
+    background: var(--bg-card);
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+
+  .sheet-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-strong);
+  }
+  .sheet-btn.active {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #fff;
+  }
+
+  .sheet-count {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(100,116,139,0.16);
+  }
+  .sheet-btn.active .sheet-count { background: rgba(0,0,0,0.22); color: #e0f2fe; }
+
+  .ignored-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px dashed var(--border-strong);
+    color: var(--text-muted);
+  }
+
+  .mode-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    background: var(--bg-subtle);
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+  }
+
+  .mode-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .mode-tab.active {
+    background: var(--bg-card);
+    color: var(--blue);
+    box-shadow: var(--shadow);
+  }
+
+  .dot-ok {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--emerald);
+    display: inline-block;
+  }
+  .dot-err {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--rose);
+    display: inline-block;
+  }
+
+  /* Summary 4 Cards Responsive Grid */
+  .main-area {
+    flex: 1;
+    padding-top: 12px;
+    padding-bottom: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (min-width: 768px) {
+    .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1500px) {
+    .summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+
+  .stat-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    box-shadow: var(--shadow);
+  }
+
+  .stat-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .stat-val {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .selects-card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  @media (max-width: 460px) {
+    .selects-card-grid { grid-template-columns: 1fr; }
+  }
+
+  .ctrl-select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin-top: 3px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    font-size: 12px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Split Workspace */
+  .workspace-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    align-items: stretch;
+  }
+  @media (min-width: 1280px) {
+    .workspace-grid.is-split {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    }
+  }
+
+  .panel-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+  }
+  @media (min-width: 1280px) {
+    .workspace-grid.is-split .panel-card {
+      height: calc(100vh - 220px);
+      min-height: 500px;
+      max-height: 1050px;
+    }
+  }
+
+  .panel-header {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .panel-title {
+    font-size: 13px;
+    font-weight: 700;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .panel-body-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+  }
+
+  .search-input {
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+    width: 185px;
+    font-size: 12px;
+  }
+
+  /* Message Accordion Cards & Auto-Sizing Inputs */
+  .msg-card {
+    border: 1px solid var(--border-strong);
+    border-radius: 11px;
+    margin-bottom: 12px;
+    background: var(--bg-card);
+    overflow: hidden;
+  }
+
+  .msg-card-header {
+    padding: 8px 11px;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .msg-fields-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .field-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .table-scroll {
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .sig-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+
+  .sig-table th {
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 7px 6px;
+    border-bottom: 1px solid var(--border-strong);
+    white-space: nowrap;
+    text-align: left;
+  }
+  .sig-table th.center, .sig-table td.center { text-align: center; }
+
+  .sig-table td {
+    padding: 6px 5px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .sig-table tr:last-child td { border-bottom: none; }
+  .sig-table tbody tr:hover { background: var(--blue-soft); }
+
+  /* Auto-sizing input & textarea via CSS Grid mirror */
+  .autosize-wrap {
+    display: inline-grid;
+    vertical-align: top;
+    align-items: center;
+    position: relative;
+  }
+  .autosize-wrap::after {
+    content: attr(data-val) " ";
+    grid-area: 1 / 1 / 2 / 2;
+    visibility: hidden;
+    white-space: pre;
+    padding: 4px 8px;
+    font-size: 12px;
+    border: 1px solid transparent;
+    pointer-events: none;
+  }
+  .autosize-wrap.mono::after, .autosize-wrap.mono input { font-family: var(--font-mono); }
+  .autosize-wrap.num::after { padding-right: 22px; }
+  .autosize-wrap.bold::after, .autosize-wrap.bold input { font-weight: 700; }
+
+  .autosize-wrap input {
+    grid-area: 1 / 1 / 2 / 2;
+    width: 100%;
+    min-width: 100%;
+    padding: 4px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+    outline: none;
+  }
+  .autosize-wrap input:focus, .autosize-ta-wrap textarea:focus {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 2px var(--blue-soft);
+  }
+
+  .autosize-ta-wrap {
+    display: inline-grid;
+    vertical-align: top;
+    min-width: 100%;
+  }
+  .autosize-ta-wrap::after {
+    content: attr(data-val) " \A";
+    grid-area: 1 / 1 / 2 / 2;
+    visibility: hidden;
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    line-height: 1.42;
+    border: 1px solid transparent;
+    pointer-events: none;
+  }
+  .autosize-ta-wrap textarea {
+    grid-area: 1 / 1 / 2 / 2;
+    width: 100%;
+    height: 100%;
+    min-height: 28px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+    font-size: 11.5px;
+    line-height: 1.42;
+    resize: none;
+    overflow: hidden;
+    outline: none;
+  }
+
+  .msb-pill {
+    display: inline-block;
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 11.5px;
+  }
+
+  .rename-hint {
+    font-size: 10px;
+    font-family: var(--font-mono);
+    color: var(--amber);
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+
+  /* DBC Code Editor */
+  .dbc-subbar {
+    padding: 6px 12px;
+    background: var(--blue-soft);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .hex-inspector {
+    padding: 8px 12px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-bottom: 1px solid #1e293b;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    max-height: 155px;
+    overflow-y: auto;
+  }
+
+  .dbc-textarea {
+    flex: 1;
+    width: 100%;
+    min-height: 460px;
+    padding: 14px;
+    background: var(--bg-code);
+    color: #6ee7b7;
+    border: none;
+    outline: none;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    resize: none;
+  }
+
+  /* 64-Bit Matrix */
+  .matrix-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  @media (min-width: 1100px) {
+    .matrix-layout { grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); }
+  }
+
+  .matrix-table {
+    width: 100%;
+    min-width: 660px;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .matrix-table th {
+    padding: 6px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+    text-align: center;
+  }
+  .matrix-table td { padding: 3px; }
+
+  .bit-cell {
+    min-height: 58px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    padding: 5px 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--bg-subtle);
+    transition: transform 0.12s, box-shadow 0.12s;
+  }
+  .bit-cell.empty { opacity: 0.55; }
+  .bit-cell.hovered { transform: scale(1.03); box-shadow: 0 0 0 2px var(--blue); z-index: 2; position: relative; }
+  .bit-cell.conflict { background: rgba(225, 29, 72, 0.25) !important; border: 2px solid var(--rose) !important; }
+
+  .bit-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 10px;
+  }
+  .bit-tag {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 0 4px;
+    border-radius: 3px;
+    color: #fff;
+  }
+  .bit-name {
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.2;
+    word-break: break-all;
+    margin-top: 3px;
+  }
+
+  /* Notices, Reports & Empty State */
+  .toast-bar {
+    padding: 9px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--emerald-border);
+    background: var(--emerald-soft);
+    color: var(--emerald);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .toast-bar.error {
+    border-color: var(--rose-border);
+    background: var(--rose-soft);
+    color: var(--rose);
+  }
+
+  .report-box {
+    border: 1px solid var(--emerald-border);
+    background: var(--emerald-soft);
+    border-radius: 12px;
+    padding: 12px 14px;
+  }
+  .report-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 8px;
+    max-height: 210px;
+    overflow-y: auto;
+    margin-top: 10px;
+  }
+  .report-item {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 11px;
+  }
+
+  .empty-box {
+    border: 2px dashed var(--border-strong);
+    border-radius: 12px;
+    padding: 48px 20px 110px 20px;
+    text-align: center;
+    background: var(--bg-subtle);
+  }
+
+  .drag-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(37, 99, 235, 0.18);
+    backdrop-filter: blur(3px);
+    border: 4px dashed var(--blue);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .drag-overlay.active { display: flex; }
+
+  .lint-item {
+    padding: 11px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    margin-bottom: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .lint-item.error { background: var(--rose-soft); border-color: var(--rose-border); }
+  .lint-item.warn { background: var(--amber-soft); border-color: var(--amber-border); }
+  .lint-item.info { background: var(--blue-soft); border-color: var(--blue-border); }
+
+  svg.ico { width: 14px; height: 14px; stroke: currentColor; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="app-shell" id="appShell">
+  <div class="drag-overlay" id="dragOverlay">
+    <div style="background:var(--bg-card);padding:24px 36px;border-radius:16px;box-shadow:var(--shadow-lg);border:1px solid var(--blue);text-align:center;">
+      <div style="font-size:17px;font-weight:700;color:var(--blue);margin-bottom:4px;">释放鼠标立即离线导入协议文件</div>
+      <div style="font-size:12px;color:var(--text-muted);">支持同时拖入多个 .xlsx / .csv / .dbc 文件（自动追加至文件缓存栏，不覆盖旧文件）</div>
+    </div>
+  </div>
+
+  <!-- Top Sticky Header -->
+  <header class="top-header">
+    <div class="container-wide header-row">
+      <div class="brand-box">
+        <div class="brand-icon">
+          <svg class="ico" style="width:20px;height:20px;" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>
+        </div>
+        <div>
+          <h1 class="brand-title">
+            <span>汽车电子 CAN 协议 DBC ⇄ 表格双向转换工作台</span>
+          </h1>
+          <div class="brand-sub" id="headerSubInfo"></div>
+        </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <input type="file" id="fileInput" accept=".xlsx,.csv,.dbc" multiple style="display:none;">
+        <button class="btn btn-subtle" id="btnUpload" title="支持一次多选或拖拽导入 .xlsx / .csv / .dbc（自动追加到文件列表）">
+          <svg class="ico" style="color:var(--blue)" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+          导入文件
+        </button>
+
+        <!-- Consolidated Sample Dropdown -->
+        <div class="dropdown-wrap" id="topSampleWrap">
+          <button class="btn btn-amber" id="btnTopSample">
+            <svg class="ico" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+            导入示例
+            <svg class="ico" style="width:12px;height:12px;" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="dropdown-panel" id="topSampleMenu"></div>
+        </div>
+
+        <button class="btn btn-emerald" id="btnRoundTrip" title="执行 表格 → GBK二进制DBC → 反向解析回表格 100%无损闭环测试">
+          <svg class="ico" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          GBK闭环测试
+        </button>
+
+        <div class="divider-v"></div>
+
+        <div class="encoding-box" title="CANdb++ / CANoe / ZCANPRO / TSMaster 在中文 Windows 下默认要求 GBK (CP936/ANSI) 编码">
+          <span style="font-size:11px;color:var(--text-muted);">导出编码:</span>
+          <select id="selExportEncoding">
+            <option value="GBK">GBK / ANSI (防乱码推荐)</option>
+            <option value="UTF-8">UTF-8 (通用国际编码)</option>
+          </select>
+        </div>
+
+        <button class="btn btn-blue" id="btnExportDbc">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+          导出 .dbc
+        </button>
+        <button class="btn btn-indigo" id="btnExportXlsx">导出 .xlsx</button>
+        <button class="btn btn-subtle" id="btnExportCsv">导出 .csv</button>
+        <button class="btn btn-subtle" id="btnTheme" title="切换深色/浅色工程主题">🌓</button>
+      </div>
+    </div>
+
+    <!-- Row 2: Loaded Files Dropdown + Sheet Switcher & View Tabs -->
+    <div class="sheet-mode-bar">
+      <div class="container-wide files-bar-inner">
+        <div class="file-tabs-list" id="sheetsBarContainer"></div>
+        <div class="mode-tabs" id="modeTabsContainer"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast & Roundtrip Report Containers -->
+  <div class="container-wide" id="toastContainer" style="padding-top:10px;display:none;"></div>
+  <div class="container-wide" id="reportContainer" style="padding-top:10px;display:none;"></div>
+
+  <!-- Main Workspace -->
+  <main class="container-wide main-area">
+    <!-- 4 Responsive Summary Cards -->
+    <div class="summary-grid" id="summaryCardsContainer"></div>
+
+    <!-- Dynamic Workspace Views -->
+    <div id="workspaceContainer"></div>
+  </main>
+</div>
+
+<script>
+(function() {
+  "use strict";
+
+  /* ============================================================================
+   * 1. 原生零依赖 GBK (CP936) 二进制编解码引擎 (彻底消除中文 DBC/CSV 乱码)
+   * ========================================================================== */
+  let cachedUnicodeToGbk = null;
+  function getUnicodeToGbkMap() {
+    if (cachedUnicodeToGbk) return cachedUnicodeToGbk;
+    const map = new Map();
+    let decoder;
+    try {
+      decoder = new TextDecoder("gbk", { fatal: false });
+    } catch (e) {
+      cachedUnicodeToGbk = map;
+      return map;
+    }
+    const bytes = [];
+    const pairs = [];
+    for (let hi = 0x81; hi <= 0xfe; hi++) {
+      for (let lo = 0x40; lo <= 0xfe; lo++) {
+        if (lo === 0x7f) continue;
+        bytes.push(hi, lo);
+        pairs.push((hi << 8) | lo);
+      }
+    }
+    const decoded = decoder.decode(new Uint8Array(bytes));
+    if (decoded.length === pairs.length) {
+      for (let i = 0; i < decoded.length; i++) {
+        const ch = decoded[i];
+        if (ch !== "\uFFFD" && !map.has(ch)) map.set(ch, pairs[i]);
+      }
+    } else {
+      const buf = new Uint8Array(2);
+      for (let i = 0; i < pairs.length; i++) {
+        buf[0] = (pairs[i] >> 8) & 0xff;
+        buf[1] = pairs[i] & 0xff;
+        const ch = decoder.decode(buf);
+        if (ch.length === 1 && ch !== "\uFFFD" && !map.has(ch)) map.set(ch, pairs[i]);
+      }
+    }
+    const fallbacks = [["·", " "], ["•", " "], ["−", "-"], ["–", "-"], ["—", "-"], ["\u00A0", " "]];
+    for (const [src, dst] of fallbacks) {
+      if (!map.has(src) && dst.charCodeAt(0) < 0x80) map.set(src, dst.charCodeAt(0));
+    }
+    cachedUnicodeToGbk = map;
+    return map;
+  }
+
+  function encodeTextBytes(text, encoding, useCrlf) {
+    const normalized = useCrlf ? String(text).replace(/\r?\n/g, "\r\n") : String(text);
+    const enc = String(encoding || "GBK").toUpperCase();
+    if (enc === "UTF-8") {
+      return { bytes: new TextEncoder().encode(normalized), unmappedChars: [] };
+    }
+    const map = getUnicodeToGbkMap();
+    if (map.size === 0) {
+      return { bytes: new TextEncoder().encode(normalized), unmappedChars: [] };
+    }
+    const out = [];
+    const unmapped = new Set();
+    for (const ch of normalized) {
+      const code = ch.codePointAt(0);
+      if (code < 0x80) {
+        out.push(code);
+      } else {
+        const gbk = map.get(ch);
+        if (gbk !== undefined) {
+          if (gbk <= 0xff) out.push(gbk);
+          else out.push((gbk >> 8) & 0xff, gbk & 0xff);
+        } else {
+          unmapped.add(ch);
+          out.push(0x3f);
+        }
+      }
+    }
+    return { bytes: new Uint8Array(out), unmappedChars: Array.from(unmapped) };
+  }
+
+  function decodeBufferSmart(arrayBuffer, forceEncoding) {
+    const u8 = new Uint8Array(arrayBuffer);
+    const mode = String(forceEncoding || "AUTO").toUpperCase();
+    if (u8.length >= 3 && u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf && mode === "AUTO") {
+      return { text: new TextDecoder("utf-8").decode(u8.subarray(3)), detectedEncoding: "UTF-8 (BOM)" };
+    }
+    if (mode === "UTF-8") {
+      return { text: new TextDecoder("utf-8", { fatal: false }).decode(u8), detectedEncoding: "UTF-8" };
+    }
+    if (mode === "GBK") {
+      try {
+        return { text: new TextDecoder("gb18030", { fatal: false }).decode(u8), detectedEncoding: "GBK" };
+      } catch (_) {
+        return { text: new TextDecoder("gbk", { fatal: false }).decode(u8), detectedEncoding: "GBK" };
+      }
+    }
+    let hasHigh = false;
+    for (let i = 0; i < u8.length; i++) {
+      if (u8[i] >= 0x80) { hasHigh = true; break; }
+    }
+    if (!hasHigh) {
+      return { text: new TextDecoder("utf-8").decode(u8), detectedEncoding: "ASCII / GBK兼容" };
+    }
+    try {
+      const utf8Text = new TextDecoder("utf-8", { fatal: true }).decode(u8);
+      return { text: utf8Text, detectedEncoding: "UTF-8" };
+    } catch (_) {
+      try {
+        return { text: new TextDecoder("gb18030", { fatal: false }).decode(u8), detectedEncoding: "GBK / ANSI" };
+      } catch (e2) {
+        return { text: new TextDecoder("gbk", { fatal: false }).decode(u8), detectedEncoding: "GBK / ANSI" };
+      }
+    }
+  }
+
+  function downloadBinaryBytes(bytes, filename) {
+    const blob = new Blob([bytes], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  /* ============================================================================
+   * 2. 纯离线原生 OpenXML (.xlsx) & RFC-4180 (.csv) 读写引擎 (零第三方库依赖)
+   * ========================================================================== */
+  const CRC32_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      tbl[n] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function crc32(u8) {
+    let c = 0xffffffff;
+    for (let i = 0; i < u8.length; i++) {
+      c = CRC32_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  async function inflateRawBytes(compBytes) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("当前浏览器内核版本过旧，不支持原生 DecompressionStream 解压 .xlsx，请使用 Chrome 80+ / Edge 80+ / Firefox 113+");
+    }
+    const ds = new DecompressionStream("deflate-raw");
+    const writer = ds.writable.getWriter();
+    writer.write(compBytes);
+    writer.close();
+    const reader = ds.readable.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const ch of chunks) { out.set(ch, offset); offset += ch.length; }
+    return out;
+  }
+
+  async function deflateRawBytes(rawBytes) {
+    if (typeof CompressionStream === "undefined") return null;
+    try {
+      const cs = new CompressionStream("deflate-raw");
+      const writer = cs.writable.getWriter();
+      writer.write(rawBytes);
+      writer.close();
+      const reader = cs.readable.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        total += value.length;
+      }
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const ch of chunks) { out.set(ch, offset); offset += ch.length; }
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function readZipEntries(arrayBuffer) {
+    const dv = new DataView(arrayBuffer);
+    const u8 = new Uint8Array(arrayBuffer);
+    let eocdPos = -1;
+    const minPos = Math.max(0, u8.length - 65557);
+    for (let i = u8.length - 22; i >= minPos; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocdPos = i; break; }
+    }
+    if (eocdPos < 0) throw new Error("不是有效的 ZIP / XLSX 文件结构");
+    const totalEntries = dv.getUint16(eocdPos + 10, true);
+    const cdOffset = dv.getUint32(eocdPos + 16, true);
+    const entries = new Map();
+    let ptr = cdOffset;
+    const utf8Dec = new TextDecoder("utf-8");
+    for (let idx = 0; idx < totalEntries; idx++) {
+      if (dv.getUint32(ptr, true) !== 0x02014b50) break;
+      const method = dv.getUint16(ptr + 10, true);
+      const compSize = dv.getUint32(ptr + 20, true);
+      const nameLen = dv.getUint16(ptr + 28, true);
+      const extraLen = dv.getUint16(ptr + 30, true);
+      const commentLen = dv.getUint16(ptr + 32, true);
+      const localOffset = dv.getUint32(ptr + 42, true);
+      const fileName = utf8Dec.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen));
+      ptr += 46 + nameLen + extraLen + commentLen;
+
+      if (dv.getUint32(localOffset, true) !== 0x04034b50) continue;
+      const lNameLen = dv.getUint16(localOffset + 26, true);
+      const lExtraLen = dv.getUint16(localOffset + 28, true);
+      const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+      const slice = u8.subarray(dataStart, dataStart + compSize);
+      if (method === 0) {
+        entries.set(fileName, slice);
+      } else if (method === 8) {
+        entries.set(fileName, await inflateRawBytes(slice));
+      }
+    }
+    return entries;
+  }
+
+  async function buildZipBytes(filesObjList) {
+    const enc = new TextEncoder();
+    const localParts = [];
+    const cdParts = [];
+    let localOffset = 0;
+
+    for (const item of filesObjList) {
+      const nameBytes = enc.encode(item.name);
+      const rawBytes = typeof item.content === "string" ? enc.encode(item.content) : item.content;
+      const crc = crc32(rawBytes);
+      const deflated = await deflateRawBytes(rawBytes);
+      const useDeflate = deflated && deflated.length < rawBytes.length;
+      const method = useDeflate ? 8 : 0;
+      const bodyBytes = useDeflate ? deflated : rawBytes;
+
+      const lh = new Uint8Array(30 + nameBytes.length);
+      const ldv = new DataView(lh.buffer);
+      ldv.setUint32(0, 0x04034b50, true);
+      ldv.setUint16(4, 20, true);
+      ldv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+      ldv.setUint16(8, method, true);
+      ldv.setUint16(10, 0, true);
+      ldv.setUint16(12, 0x5421, true);
+      ldv.setUint32(14, crc, true);
+      ldv.setUint32(18, bodyBytes.length, true);
+      ldv.setUint32(22, rawBytes.length, true);
+      ldv.setUint16(26, nameBytes.length, true);
+      ldv.setUint16(28, 0, true);
+      lh.set(nameBytes, 30);
+
+      localParts.push(lh, bodyBytes);
+
+      const cd = new Uint8Array(46 + nameBytes.length);
+      const cdv = new DataView(cd.buffer);
+      cdv.setUint32(0, 0x02014b50, true);
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(8, 0x0800, true);
+      cdv.setUint16(10, method, true);
+      cdv.setUint16(12, 0, true);
+      cdv.setUint16(14, 0x5421, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, bodyBytes.length, true);
+      cdv.setUint32(24, rawBytes.length, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint16(30, 0, true);
+      cdv.setUint16(32, 0, true);
+      cdv.setUint16(34, 0, true);
+      cdv.setUint16(36, 0, true);
+      cdv.setUint32(38, 0, true);
+      cdv.setUint32(42, localOffset, true);
+      cd.set(nameBytes, 46);
+      cdParts.push(cd);
+
+      localOffset += lh.length + bodyBytes.length;
+    }
+
+    let cdSize = 0;
+    for (const c of cdParts) cdSize += c.length;
+
+    const eocd = new Uint8Array(22);
+    const edv = new DataView(eocd.buffer);
+    edv.setUint32(0, 0x06054b50, true);
+    edv.setUint16(4, 0, true);
+    edv.setUint16(6, 0, true);
+    edv.setUint16(8, filesObjList.length, true);
+    edv.setUint16(10, filesObjList.length, true);
+    edv.setUint32(12, cdSize, true);
+    edv.setUint32(16, localOffset, true);
+    edv.setUint16(20, 0, true);
+
+    const totalLen = localOffset + cdSize + 22;
+    const out = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const p of localParts) { out.set(p, pos); pos += p.length; }
+    for (const c of cdParts) { out.set(c, pos); pos += c.length; }
+    out.set(eocd, pos);
+    return out;
+  }
+
+  function colLettersToIndex(ref) {
+    const m = /^([A-Za-z]+)/.exec(ref || "");
+    if (!m) return -1;
+    const letters = m[1].toUpperCase();
+    let col = 0;
+    for (let i = 0; i < letters.length; i++) {
+      col = col * 26 + (letters.charCodeAt(i) - 64);
+    }
+    return col - 1;
+  }
+
+  function indexToColLetters(idx) {
+    let n = idx + 1;
+    let s = "";
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+
+  function xmlEscape(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function parseXlsxArrayBuffer(arrayBuffer) {
+    const entries = await readZipEntries(arrayBuffer);
+    const dec = new TextDecoder("utf-8");
+    const domParser = new DOMParser();
+
+    const sharedStrings = [];
+    if (entries.has("xl/sharedStrings.xml")) {
+      const sstXml = dec.decode(entries.get("xl/sharedStrings.xml"));
+      const sstDoc = domParser.parseFromString(sstXml, "application/xml");
+      const siList = sstDoc.getElementsByTagName("si");
+      for (let i = 0; i < siList.length; i++) {
+        const si = siList[i];
+        let txt = "";
+        const tNodes = si.getElementsByTagName("t");
+        for (let j = 0; j < tNodes.length; j++) {
+          const parentTag = tNodes[j].parentNode ? tNodes[j].parentNode.localName : "";
+          if (parentTag !== "rPh") txt += tNodes[j].textContent || "";
+        }
+        sharedStrings.push(txt);
+      }
+    }
+
+    const relMap = new Map();
+    if (entries.has("xl/_rels/workbook.xml.rels")) {
+      const relXml = dec.decode(entries.get("xl/_rels/workbook.xml.rels"));
+      const relDoc = domParser.parseFromString(relXml, "application/xml");
+      const rels = relDoc.getElementsByTagName("Relationship");
+      for (let i = 0; i < rels.length; i++) {
+        const id = rels[i].getAttribute("Id");
+        let target = rels[i].getAttribute("Target") || "";
+        if (target.startsWith("/")) target = target.slice(1);
+        else if (!target.startsWith("xl/")) target = "xl/" + target;
+        relMap.set(id, target);
+      }
+    }
+
+    if (!entries.has("xl/workbook.xml")) throw new Error("缺少 xl/workbook.xml，不是标准 .xlsx 文件");
+    const wbXml = dec.decode(entries.get("xl/workbook.xml"));
+    const wbDoc = domParser.parseFromString(wbXml, "application/xml");
+    const sheetNodes = wbDoc.getElementsByTagName("sheet");
+
+    const sheetsResult = [];
+    for (let i = 0; i < sheetNodes.length; i++) {
+      const sNode = sheetNodes[i];
+      const name = sNode.getAttribute("name") || ("Sheet" + (i + 1));
+      const rId = sNode.getAttribute("r:id") || sNode.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+      let targetPath = relMap.get(rId) || ("xl/worksheets/sheet" + (i + 1) + ".xml");
+      if (!entries.has(targetPath)) {
+        const alt = "xl/worksheets/sheet" + (i + 1) + ".xml";
+        if (entries.has(alt)) targetPath = alt;
+        else continue;
+      }
+
+      const wsXml = dec.decode(entries.get(targetPath));
+      const wsDoc = domParser.parseFromString(wsXml, "application/xml");
+      const rowNodes = wsDoc.getElementsByTagName("row");
+      const rows2D = [];
+
+      for (let r = 0; r < rowNodes.length; r++) {
+        const rowEl = rowNodes[r];
+        const rAttr = parseInt(rowEl.getAttribute("r"), 10);
+        const rowIdx = Number.isFinite(rAttr) && rAttr > 0 ? rAttr - 1 : rows2D.length;
+        while (rows2D.length <= rowIdx) rows2D.push([]);
+        const rowArr = rows2D[rowIdx];
+
+        const cNodes = rowEl.getElementsByTagName("c");
+        let fallbackCol = 0;
+        for (let c = 0; c < cNodes.length; c++) {
+          const cellEl = cNodes[c];
+          const ref = cellEl.getAttribute("r");
+          const colIdx = ref ? colLettersToIndex(ref) : fallbackCol;
+          fallbackCol = colIdx + 1;
+          while (rowArr.length <= colIdx) rowArr.push("");
+
+          const cType = cellEl.getAttribute("t") || "";
+          let val = "";
+          if (cType === "inlineStr") {
+            const tList = cellEl.getElementsByTagName("t");
+            for (let k = 0; k < tList.length; k++) val += tList[k].textContent || "";
+          } else {
+            const vNodes = cellEl.getElementsByTagName("v");
+            const rawV = vNodes.length > 0 ? (vNodes[0].textContent || "") : "";
+            if (cType === "s") {
+              const sIdx = parseInt(rawV, 10);
+              val = (Number.isFinite(sIdx) && sharedStrings[sIdx] !== undefined) ? sharedStrings[sIdx] : "";
+            } else if (cType === "b") {
+              val = rawV === "1" ? "TRUE" : "FALSE";
+            } else if (cType === "str" || cType === "e") {
+              val = rawV;
+            } else if (rawV !== "") {
+              const num = Number(rawV);
+              val = Number.isFinite(num) ? num : rawV;
+            }
+          }
+          rowArr[colIdx] = val;
+        }
+      }
+      sheetsResult.push({ name, rows: rows2D });
+    }
+    return sheetsResult;
+  }
+
+  async function buildXlsxBytes(sheetsArray) {
+    const colWidths = [16, 13, 12, 13, 10, 24, 22, 10, 10, 10, 10, 10, 12, 12, 12, 12, 10, 8, 32];
+    const sstMap = new Map();
+    const sstList = [];
+    const getSstIdx = (str) => {
+      const s = String(str);
+      if (sstMap.has(s)) return sstMap.get(s);
+      const idx = sstList.length;
+      sstList.push(s);
+      sstMap.set(s, idx);
+      return idx;
+    };
+
+    const files = [];
+    const sheetEntriesMeta = [];
+
+    sheetsArray.forEach((sheet, idx) => {
+      const sheetId = idx + 1;
+      const safeName = String(sheet.name || ("Sheet" + sheetId)).replace(/[\\/?*[\]:]/g, "_").slice(0, 31);
+      sheetEntriesMeta.push({ sheetId, name: safeName, file: `worksheets/sheet${sheetId}.xml` });
+
+      const colsXml = colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("");
+      const rowsXmlParts = [];
+
+      (sheet.rows || []).forEach((row, rIdx) => {
+        const rNum = rIdx + 1;
+        const cellsXml = [];
+        (row || []).forEach((cellVal, cIdx) => {
+          const ref = indexToColLetters(cIdx) + rNum;
+          const styleId = rIdx === 0 ? 1 : (cIdx === 18 || cIdx === 6 ? 3 : 2);
+          if (cellVal === "" || cellVal === null || cellVal === undefined) {
+            cellsXml.push(`<c r="${ref}" s="${styleId}"/>`);
+          } else if (typeof cellVal === "number" && Number.isFinite(cellVal)) {
+            cellsXml.push(`<c r="${ref}" s="${styleId}"><v>${cellVal}</v></c>`);
+          } else {
+            const sIdx = getSstIdx(String(cellVal));
+            cellsXml.push(`<c r="${ref}" s="${styleId}" t="s"><v>${sIdx}</v></c>`);
+          }
+        });
+        rowsXmlParts.push(`<row r="${rNum}">${cellsXml.join("")}</row>`);
+      });
+
+      const wsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+        `<cols>${colsXml}</cols>` +
+        `<sheetData>${rowsXmlParts.join("")}</sheetData>` +
+        `</worksheet>`;
+
+      files.push({ name: `xl/worksheets/sheet${sheetId}.xml`, content: wsXml });
+    });
+
+    const sstXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sstList.length}" uniqueCount="${sstList.length}">` +
+      sstList.map((s) => `<si><t xml:space="preserve">${xmlEscape(s)}</t></si>`).join("") +
+      `</sst>`;
+    files.push({ name: "xl/sharedStrings.xml", content: sstXml });
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+      `<fonts count="2">` +
+      `<font><sz val="10"/><name val="Microsoft YaHei"/></font>` +
+      `<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Microsoft YaHei"/></font>` +
+      `</fonts>` +
+      `<fills count="3">` +
+      `<fill><patternFill patternType="none"/></fill>` +
+      `<fill><patternFill patternType="gray125"/></fill>` +
+      `<fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/></patternFill></fill>` +
+      `</fills>` +
+      `<borders count="2">` +
+      `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+      `<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>` +
+      `</borders>` +
+      `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+      `<cellXfs count="4">` +
+      `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+      `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
+      `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+      `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>` +
+      `</cellXfs>` +
+      `</styleSheet>`;
+    files.push({ name: "xl/styles.xml", content: stylesXml });
+
+    const wbXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+      `<sheets>` +
+      sheetEntriesMeta.map((s) => `<sheet name="${xmlEscape(s.name)}" sheetId="${s.sheetId}" r:id="rId${s.sheetId}"/>`).join("") +
+      `</sheets></workbook>`;
+    files.push({ name: "xl/workbook.xml", content: wbXml });
+
+    const rStylesId = sheetEntriesMeta.length + 1;
+    const rSstId = sheetEntriesMeta.length + 2;
+    const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      sheetEntriesMeta.map((s) => `<Relationship Id="rId${s.sheetId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${s.file}"/>`).join("") +
+      `<Relationship Id="rId${rStylesId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+      `<Relationship Id="rId${rSstId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>` +
+      `</Relationships>`;
+    files.push({ name: "xl/_rels/workbook.xml.rels", content: wbRelsXml });
+
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+      `</Relationships>`;
+    files.push({ name: "_rels/.rels", content: rootRelsXml });
+
+    const ctXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Default Extension="xml" ContentType="application/xml"/>` +
+      `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+      `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
+      `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>` +
+      sheetEntriesMeta.map((s) => `<Override PartName="/xl/${s.file}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") +
+      `</Types>`;
+    files.push({ name: "[Content_Types].xml", content: ctXml });
+
+    return await buildZipBytes(files);
+  }
+
+  function parseCsvTo2D(text) {
+    const rows = [];
+    let row = [];
+    let cur = "";
+    let inQuotes = false;
+    const s = String(text || "");
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (s[i + 1] === '"') { cur += '"'; i++; }
+          else inQuotes = false;
+        } else {
+          cur += ch;
+        }
+      } else {
+        if (ch === '"') inQuotes = true;
+        else if (ch === ",") { row.push(cur); cur = ""; }
+        else if (ch === "\r") {
+          if (s[i + 1] === "\n") i++;
+          row.push(cur); rows.push(row); row = []; cur = "";
+        } else if (ch === "\n") {
+          row.push(cur); rows.push(row); row = []; cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+    }
+    if (cur !== "" || row.length > 0) { row.push(cur); rows.push(row); }
+    return rows;
+  }
+
+  function rowsToCsvString(rows2D) {
+    return rows2D.map((row) =>
+      row.map((cell) => {
+        const s = String(cell ?? "");
+        if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+        return s;
+      }).join(",")
+    ).join("\r\n");
+  }
+
+  /* ============================================================================
+   * 3. 内置示例数据与可扩展 SAMPLE_PRESETS 配置清单 (要求 1)
+   * ========================================================================== */
+  function createPresetSheets() {
+    const makeAC268 = (includeTemp) => {
+      const signals = [
+        {
+          id: "sig_ac_1", name: "PTC power ratio", desc: "PTC目标功率比例",
+          startByte: 4, startBit: 32, length: 8, factor: 1, offset: 0, min: 0, max: 100,
+          rawMin: "0x0", rawMax: "0x64", initVal: "0x0", unit: "%",
+          valDesc: "0%-4% 关机\n%5-100%按照\n百分比输出功率", signed: false
+        }
+      ];
+      if (includeTemp) {
+        signals.push({
+          id: "sig_ac_2", name: "Temperature setting", desc: "目标温度值设定",
+          startByte: 5, startBit: 40, length: 8, factor: 1, offset: 0, min: 1, max: 85,
+          rawMin: "0x0", rawMax: "0x55", initVal: "0x0", unit: "℃",
+          valDesc: "目标温度=N\n，超过85度 ，按85度", signed: false
+        });
+      }
+      signals.push({
+        id: "sig_ac_3", name: "PTC_Request_En", desc: "加热使能",
+        startByte: 6, startBit: 48, length: 1, factor: 1, offset: 0, min: 0, max: 1,
+        rawMin: "0x0", rawMax: "0x1", initVal: "0x0", unit: "",
+        valDesc: "0:停止加热\n1:启动加热", signed: false
+      });
+      return { id: "msg_ac_268", name: "AC_268", format: "Motorola LSB", canId: "0x268", cycleTime: 400, dlc: 8, txNode: "AC", rxNode: "PTC", signals };
+    };
+
+    const makePTC270 = (variant) => {
+      const is24KW = variant === "24KW";
+      const isAir = variant === "风暖";
+      return {
+        id: "msg_ptc_270", name: "PTC_270", format: "Motorola LSB", canId: "0x270", cycleTime: 400, dlc: 8, txNode: "PTC", rxNode: "AC",
+        signals: [
+          { id: "sig_ptc_1", name: "Ptc_Power", desc: "PTC实际功率", startByte: 0, startBit: 0, length: 8, factor: is24KW ? 400 : 100, offset: 0, min: 0, max: is24KW ? 102000 : 25500, rawMin: "0x0", rawMax: "0xff", initVal: "0", unit: "W", valDesc: is24KW ? "PTC功率=N*400" : "PTC功率=N*100", signed: false },
+          isAir
+            ? { id: "sig_ptc_2", name: "Ptc_Temp", desc: "PTC芯体温度", startByte: 1, startBit: 8, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至150摄氏度", signed: false }
+            : { id: "sig_ptc_2", name: "Ptc_OutWater", desc: "出水温度", startByte: 1, startBit: 8, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至150摄氏度", signed: false },
+          isAir
+            ? { id: "sig_ptc_3", name: "Ptc_IGBTTemp", desc: "IGBT温度", startByte: 2, startBit: 16, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至 150摄氏度", signed: false }
+            : { id: "sig_ptc_3", name: "Ptc_InWater", desc: "PTC温度", startByte: 2, startBit: 16, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至 150摄氏度", signed: false },
+          { id: "sig_ptc_4", name: "Run_Status", desc: "PTC控制器运行状态", startByte: 3, startBit: 24, length: 2, factor: 1, offset: 0, min: 0, max: 3, rawMin: "0x0", rawMax: "0x3", initVal: "0x0", unit: "", valDesc: "0x0:关闭\n0x1:运行\n0x3:故障", signed: false },
+          { id: "sig_ptc_5", name: "Err_IgbtFault", desc: "IGBT短路", startByte: 4, startBit: 32, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：3", signed: false },
+          { id: "sig_ptc_6", name: "Err_HvHigh", desc: "高压过高", startByte: 4, startBit: 33, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
+          { id: "sig_ptc_7", name: "Err_HvLow", desc: "高压过低", startByte: 4, startBit: 34, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
+          { id: "sig_ptc_8", name: "Err_NtcErr", desc: "NTC故障", startByte: 4, startBit: 35, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
+          isAir
+            ? { id: "sig_ptc_9", name: "Err_PTC_NTC", desc: "芯体温度过高", startByte: 4, startBit: 36, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false }
+            : { id: "sig_ptc_9", name: "Err_OutLetOver", desc: "进出水温度过高", startByte: 4, startBit: 36, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
+          isAir
+            ? { id: "sig_ptc_10", name: "Err_IGBT_NTC", desc: "IGBT温度过高", startByte: 4, startBit: 37, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false }
+            : { id: "sig_ptc_10", name: "Err_OutNoLiquid", desc: "干烧", startByte: 4, startBit: 37, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
+          { id: "sig_ptc_11", name: "Err_OverCurr", desc: "高压过流", startByte: 4, startBit: 38, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
+          { id: "sig_ptc_12", name: "Err_LostComm", desc: "通讯丢失", startByte: 4, startBit: 39, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
+          { id: "sig_ptc_13", name: "Err_LvLow", desc: "低压过低", startByte: 5, startBit: 42, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
+          { id: "sig_ptc_14", name: "Err_LvHigh", desc: "低压过高", startByte: 5, startBit: 43, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
+          { id: "sig_ptc_15", name: "Err_DrvFault", desc: "驱动故障", startByte: 5, startBit: 44, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
+          { id: "sig_ptc_16", name: "Err_DrvVolFault", desc: "驱动低压异常", startByte: 5, startBit: 45, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
+          { id: "sig_ptc_17", name: "Error_Level", desc: "故障等级", startByte: 5, startBit: 40, length: 2, factor: 1, offset: 0, min: 0, max: 3, rawMin: "0x0", rawMax: "0x3", initVal: "0", unit: "W", valDesc: "=0 正常\n=1 轻微故障\n=2 一般故障\n=3 严重故障", signed: false },
+          { id: "sig_ptc_18", name: "PTC _running _current", desc: "PTC运行电流", startByte: 6, startBit: 48, length: 8, factor: is24KW ? 0.4 : 0.2, offset: 0, min: 0, max: is24KW ? 102 : 51, rawMin: "0x0", rawMax: "0xFF", initVal: "0x0", unit: "A", valDesc: is24KW ? "电流=N*0.4A" : "电流=N*0.2A", signed: false },
+          { id: "sig_ptc_19", name: "PTCHV_Voltage", desc: "高压电压", startByte: 7, startBit: 56, length: 8, factor: 4, offset: 0, min: 0, max: 800, rawMin: "0x0", rawMax: "0xC8", initVal: "0x0", unit: "V", valDesc: "电压=N*4V", signed: false }
+        ]
+      };
+    };
+
+    return {
+      "水暖": [makeAC268(true), makePTC270("水暖")],
+      "风暖": [makeAC268(false), makePTC270("风暖")],
+      "24KW": [makeAC268(true), makePTC270("24KW")]
+    };
+  }
+
+  const SAMPLE_DBC_TEXT = `VERSION ""
+
+NS_ :
+\tNS_DESC_
+\tCM_
+\tBA_DEF_
+\tBA_
+\tVAL_
+\tCAT_DEF_
+\tCAT_
+\tFILTER
+\tBA_DEF_DEF_
+\tEV_DATA_
+\tENVVAR_DATA_
+\tSGTYPE_
+\tSGTYPE_VAL_
+\tBA_DEF_SGTYPE_
+\tBA_SGTYPE_
+\tSIG_TYPE_REF_
+\tVAL_TABLE_
+\tSIG_GROUP_
+\tSIG_VALTYPE_
+\tSIGTYPE_VALTYPE_
+\tBO_TX_BU_
+\tBA_DEF_REL_
+\tBA_REL_
+\tBA_DEF_DEF_REL_
+\tBU_SG_REL_
+\tBU_EV_REL_
+\tBU_BO_REL_
+\tSG_MUL_VAL_
+
+BS_:
+
+BU_: VCU PTC AC_Panel
+
+BO_ 2565820752 VTBS_RTU_CM1: 8 VCU
+ SG_ ClimateMode : 0|4@1+ (1,0) [0|15] "" AC_Panel
+ SG_ ReqFreshAir : 8|8@1+ (0.4,0) [0|102] "%" AC_Panel
+
+BO_ 2566848849 VTBS_RTU_ST1: 8 AC_Panel
+ SG_ PowerStatus : 0|2@1+ (1,0) [0|3] "" VCU
+ SG_ TempSetpoint : 8|8@1+ (1,-40) [-40|215] "degC" VCU
+ SG_ CoolingHeatingPower : 40|16@1+ (2,0) [0|131070] "W" VCU
+
+BO_ 624 PTC_Status: 8 PTC
+ SG_ PTC_Enable : 7|1@0+ (1,0) [0|1] "" VCU
+ SG_ PTC_OutWaterTemp : 15|8@0+ (1,-40) [-40|215] "℃" VCU
+ SG_ PTC_Power : 23|16@0+ (10,0) [0|65535] "W" VCU
+
+CM_ SG_ 2565820752 ClimateMode "空调工作模式";
+CM_ SG_ 2565820752 ReqFreshAir "新风比例请求";
+CM_ SG_ 2566848849 PowerStatus "电源状态";
+CM_ SG_ 2566848849 TempSetpoint "目标设定温度";
+CM_ SG_ 2566848849 CoolingHeatingPower "制冷制热功率";
+CM_ SG_ 624 PTC_Enable "PTC使能状态";
+CM_ SG_ 624 PTC_OutWaterTemp "PTC出水温度";
+CM_ SG_ 624 PTC_Power "PTC实时功率";
+
+BA_ "GenMsgCycleTime" BO_ 2565820752 100;
+BA_ "GenMsgCycleTime" BO_ 2566848849 100;
+BA_ "GenMsgCycleTime" BO_ 624 50;
+BA_ "GenSigStartValue" SG_ 624 PTC_OutWaterTemp 40;
+
+VAL_ 2565820752 ClimateMode 0 "Off" 1 "Auto" 2 "Cooling" 3 "Heating";
+VAL_ 2566848849 PowerStatus 0 "Init" 1 "Normal" 2 "Warning" 3 "Fault";
+VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
+
+  // 可扩展预设配置位：后续添加新模板只需在此数组追加对象即可自动渲染在「导入示例 ▾」下拉菜单中
+  const SAMPLE_PRESETS = [
+    {
+      key: "sample_excel",
+      label: "示例表格",
+      desc: "can标准协议2025-01-01-v1.1.xlsx（水暖/风暖/24KW）",
+      badgeBg: "var(--amber-soft)",
+      badgeColor: "var(--amber)",
+      type: "excel"
+    },
+    {
+      key: "sample_dbc",
+      label: "示例DBC",
+      desc: "示例协议_Sample.dbc（VCU/PTC/AC 多节点报文）",
+      badgeBg: "var(--cyan-soft)",
+      badgeColor: "var(--cyan)",
+      type: "dbc"
+    }
+  ];
+
+  /* ============================================================================
+   * 4. CAN 位序算法 (Motorola LSB ⇄ DBC @0+ MSB / Intel @1+) 与 DBC ⇄ 表格双向转换核心
+   * ========================================================================== */
+  function normalizeByteOrder(formatStr) {
+    const s = String(formatStr || "").toLowerCase().trim();
+    if (s.includes("intel") || s.includes("little")) return "intel";
+    if (s.includes("msb")) return "motor_msb";
+    return "motor_lsb";
+  }
+
+  function toCanonicalFormat(formatStr, fallback = "Motorola LSB") {
+    const raw = String(formatStr || "").trim();
+    if (!raw) return fallback;
+    const s = raw.toLowerCase();
+    if (s.includes("mixed") || s.includes("混合")) return "Mixed";
+    if (s.includes("intel") || s.includes("little")) return "Intel";
+    if (s.includes("msb")) return "Motorola MSB";
+    if (s.includes("lsb")) return "Motorola LSB";
+    if (s.includes("motor") || s.includes("big")) return "AMBIGUOUS_MOTOROLA";
+    return fallback;
+  }
+
+  // 当导入的 Excel 仅写了模糊的 "Motorola" 未指明 LSB/MSB 时，根据整字节信号起始位 (8n vs 8n+7) 自动推断
+  function resolveAmbiguousMotorolaInMessage(msg) {
+    let lsbVotes = 0, msbVotes = 0;
+    (msg.signals || []).forEach((sig) => {
+      const len = Number(sig.length) || 1;
+      const sb = Number(sig.startBit) || 0;
+      if (len >= 8 && len % 8 === 0) {
+        if (sb % 8 === 0) lsbVotes++;
+        else if (sb % 8 === 7) msbVotes++;
+      }
+    });
+    const resolved = msbVotes > lsbVotes ? "Motorola MSB" : "Motorola LSB";
+    if (msg.format === "AMBIGUOUS_MOTOROLA") msg.format = resolved;
+    (msg.signals || []).forEach((sig) => {
+      if (sig.format === "AMBIGUOUS_MOTOROLA" || !sig.format) {
+        sig.format = msg.format && msg.format !== "Mixed" ? msg.format : resolved;
+      }
+    });
+  }
+
+  function syncMessageFormatSummary(msg) {
+    const sigs = msg.signals || [];
+    if (sigs.length === 0) {
+      if (!msg.format || msg.format === "Mixed" || msg.format === "AMBIGUOUS_MOTOROLA") {
+        msg.format = "Motorola LSB";
+      }
+      return msg.format;
+    }
+    const fmts = new Set(sigs.map((s) => toCanonicalFormat(s.format || msg.format, "Motorola LSB")));
+    if (fmts.size === 1) {
+      msg.format = Array.from(fmts)[0];
+    } else {
+      msg.format = "Mixed";
+    }
+    return msg.format;
+  }
+
+  function getEffectiveSigFormat(sig, msg) {
+    if (sig && sig.format && sig.format !== "Mixed") return toCanonicalFormat(sig.format, "Motorola LSB");
+    if (msg && msg.format && msg.format !== "Mixed") return toCanonicalFormat(msg.format, "Motorola LSB");
+    return "Motorola LSB";
+  }
+
+  function convertSingleSignalFormat(sig, msg, nextFmtRaw) {
+    const nextFmt = toCanonicalFormat(nextFmtRaw, "Motorola LSB");
+    const curFmt = getEffectiveSigFormat(sig, msg);
+    const len = Math.max(1, Number(sig.length) || 1);
+    const curBit = Number(sig.startBit) || 0;
+    let nextBit = curBit;
+
+    if (curFmt !== nextFmt) {
+      if (curFmt === "Motorola LSB" && nextFmt === "Motorola MSB") {
+        nextBit = motorolaLsbToMsb(curBit, len);
+      } else if (curFmt === "Motorola MSB" && nextFmt === "Motorola LSB") {
+        nextBit = motorolaMsbToLsb(curBit, len);
+      }
+    }
+
+    return Object.assign({}, sig, {
+      format: nextFmt,
+      startBit: nextBit,
+      startByte: Math.floor(nextBit / 8)
+    });
+  }
+
+  function convertMotorolaNotationOnMessages(messages, targetMotoFormat) {
+    const target = toCanonicalFormat(targetMotoFormat, "Motorola LSB");
+    if (target !== "Motorola LSB" && target !== "Motorola MSB") return messages;
+    return (messages || []).map((msg) => {
+      const nextSigs = (msg.signals || []).map((sig) => {
+        const curFmt = getEffectiveSigFormat(sig, msg);
+        if (curFmt === "Intel" || curFmt === target) {
+          return Object.assign({}, sig, { format: curFmt });
+        }
+        return convertSingleSignalFormat(sig, msg, target);
+      });
+      const nextMsg = Object.assign({}, msg, { signals: nextSigs });
+      syncMessageFormatSummary(nextMsg);
+      return nextMsg;
+    });
+  }
+
+  function motorolaLsbToMsb(lsb, length) {
+    let bit = Number(lsb);
+    const len = Math.max(1, Number(length));
+    for (let i = 0; i < len - 1; i++) {
+      if (bit % 8 === 7) bit = (Math.floor(bit / 8) - 1) * 8;
+      else bit += 1;
+    }
+    return bit;
+  }
+
+  function motorolaMsbToLsb(msb, length) {
+    let bit = Number(msb);
+    const len = Math.max(1, Number(length));
+    for (let i = 0; i < len - 1; i++) {
+      if (bit % 8 === 0) bit = (Math.floor(bit / 8) + 1) * 8 + 7;
+      else bit -= 1;
+    }
+    return bit;
+  }
+
+  function getOccupiedBits(startBit, length, formatStr) {
+    const mode = normalizeByteOrder(formatStr);
+    const len = Math.max(1, Number(length) || 1);
+    const sBit = Number(startBit) || 0;
+    const bits = [];
+    if (mode === "intel") {
+      for (let i = 0; i < len; i++) bits.push(sBit + i);
+      return { bits, lsb: bits[0], msb: bits[bits.length - 1], dbcStartBit: sBit, dbcByteOrderFlag: 1 };
+    } else if (mode === "motor_lsb") {
+      let cur = sBit;
+      for (let i = 0; i < len; i++) {
+        bits.push(cur);
+        if (i < len - 1) {
+          if (cur % 8 === 7) cur = (Math.floor(cur / 8) - 1) * 8;
+          else cur += 1;
+        }
+      }
+      return { bits, lsb: bits[0], msb: bits[bits.length - 1], dbcStartBit: bits[bits.length - 1], dbcByteOrderFlag: 0 };
+    } else {
+      let cur = sBit;
+      for (let i = 0; i < len; i++) {
+        bits.push(cur);
+        if (i < len - 1) {
+          if (cur % 8 === 0) cur = (Math.floor(cur / 8) + 1) * 8 + 7;
+          else cur -= 1;
+        }
+      }
+      return { bits, msb: bits[0], lsb: bits[bits.length - 1], dbcStartBit: bits[0], dbcByteOrderFlag: 0 };
+    }
+  }
+
+  function sanitizeDbcIdentifier(rawName) {
+    const trimmed = String(rawName || "").trim();
+    if (!trimmed) return "Unnamed_Signal";
+    let cleaned = trimmed.replace(/\s+/g, "_").replace(/[^a-zA-Z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+    if (/^[0-9]/.test(cleaned)) cleaned = "S_" + cleaned;
+    return cleaned || "Unnamed_Signal";
+  }
+
+  function parseHexOrDec(val, fallback = 0) {
+    if (val === undefined || val === null || val === "") return fallback;
+    const s = String(val).trim();
+    if (/^0x[0-9a-fA-F]+$/i.test(s)) return parseInt(s, 16);
+    const num = Number(s);
+    return Number.isFinite(num) ? num : fallback;
+  }
+
+  function extractValTable(valDesc) {
+    if (!valDesc) return [];
+    const text = String(valDesc);
+    const entries = [];
+    const seenKeys = new Set();
+    const regex = /(?:^|[\s,;，；\n])=?\s*(0x[0-9a-fA-F]+|\d+)(?![%\d.~-])\s*(?:[:：]\s*|\s+)([^\n\r0-9=:：]+?)(?=(?:\s+=?\s*(?:0x[0-9a-fA-F]+|\d+)\s*[:：])|(?:\s+[^\s0-9]+[:：])|[\n\r]|$)/g;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      let label = match[2].trim().replace(/[;；,，。]+$/, "").trim();
+      if (!label || /^度/.test(label)) continue;
+      const numKey = parseHexOrDec(match[1], NaN);
+      if (!Number.isNaN(numKey) && !seenKeys.has(numKey)) {
+        seenKeys.add(numKey);
+        entries.push({ key: numKey, label });
+      }
+    }
+    return entries.length >= 2 ? entries : [];
+  }
+
+  function generateDbcFromMessages(messages, dbName) {
+    const nodesSet = new Set(["Vector__XXX"]);
+    messages.forEach((m) => {
+      if (m.txNode) nodesSet.add(sanitizeDbcIdentifier(m.txNode));
+      if (m.rxNode) nodesSet.add(sanitizeDbcIdentifier(m.rxNode));
+    });
+    if (nodesSet.size === 1) { nodesSet.add("AC"); nodesSet.add("PTC"); }
+    const nodesList = Array.from(nodesSet).filter((n) => n !== "Vector__XXX");
+
+    const lines = [
+      `VERSION "${dbName || "CAN_Protocol"}"`,
+      "",
+      "NS_ :",
+      "\tNS_DESC_", "\tCM_", "\tBA_DEF_", "\tBA_", "\tVAL_", "\tCAT_DEF_", "\tCAT_",
+      "\tFILTER", "\tBA_DEF_DEF_", "\tEV_DATA_", "\tENVVAR_DATA_", "\tSGTYPE_", "\tSGTYPE_VAL_",
+      "\tBA_DEF_SGTYPE_", "\tBA_SGTYPE_", "\tSIG_TYPE_REF_", "\tVAL_TABLE_", "\tSIG_GROUP_",
+      "\tSIG_VALTYPE_", "\tSIGTYPE_VALTYPE_", "\tBO_TX_BU_", "\tBA_DEF_REL_", "\tBA_REL_",
+      "\tBA_DEF_DEF_REL_", "\tBU_SG_REL_", "\tBU_EV_REL_", "\tBU_BO_REL_", "\tSG_MUL_VAL_",
+      "",
+      "BS_:",
+      "",
+      `BU_: ${nodesList.join(" ")}`,
+      ""
+    ];
+
+    const commentLines = [];
+    const baCycleLines = [];
+    const baInitLines = [];
+    const valLines = [];
+
+    messages.forEach((msg) => {
+      const rawId = parseHexOrDec(msg.canId, 0);
+      const isExt = rawId > 0x7ff;
+      const dbcId = isExt ? ((rawId | 0x80000000) >>> 0) : rawId;
+      const msgName = sanitizeDbcIdentifier(msg.name || ("MSG_" + rawId.toString(16).toUpperCase()));
+      const dlc = Number(msg.dlc) || 8;
+      const txNode = msg.txNode ? sanitizeDbcIdentifier(msg.txNode) : (msgName.includes("_") ? sanitizeDbcIdentifier(msgName.split("_")[0]) : "Vector__XXX");
+      const defaultRx = msg.rxNode ? sanitizeDbcIdentifier(msg.rxNode) : "Vector__XXX";
+
+      lines.push(`BO_ ${dbcId} ${msgName}: ${dlc} ${txNode}`);
+      if (msg.cycleTime !== undefined && msg.cycleTime !== "" && Number(msg.cycleTime) > 0) {
+        baCycleLines.push(`BA_ "GenMsgCycleTime" BO_ ${dbcId} ${Number(msg.cycleTime)};`);
+      }
+
+      const usedSigNames = new Set();
+      (msg.signals || []).forEach((sig) => {
+        let sigName = sanitizeDbcIdentifier(sig.name);
+        if (usedSigNames.has(sigName)) {
+          let idx = 2;
+          while (usedSigNames.has(`${sigName}_${idx}`)) idx++;
+          sigName = `${sigName}_${idx}`;
+        }
+        usedSigNames.add(sigName);
+
+        const sigFmt = getEffectiveSigFormat(sig, msg);
+        const bitInfo = getOccupiedBits(sig.startBit, sig.length, sigFmt);
+        const signChar = sig.signed ? "-" : "+";
+        const factor = Number(sig.factor) || 1;
+        const offset = Number(sig.offset) || 0;
+        const min = Number(sig.min ?? 0);
+        const max = Number(sig.max ?? 0);
+        const unit = String(sig.unit ?? "").replace(/"/g, "'");
+        const rxNode = sig.rxNode ? sanitizeDbcIdentifier(sig.rxNode) : defaultRx;
+
+        lines.push(` SG_ ${sigName} : ${bitInfo.dbcStartBit}|${Number(sig.length) || 1}@${bitInfo.dbcByteOrderFlag}${signChar} (${factor},${offset}) [${min}|${max}] "${unit}" ${rxNode}`);
+
+        const descParts = [];
+        if (sig.desc) descParts.push(String(sig.desc).trim());
+        if (sig.valDesc && String(sig.valDesc).trim()) {
+          descParts.push(`[信号值说明] ${String(sig.valDesc).trim()}`);
+        }
+        if (descParts.length > 0) {
+          commentLines.push(`CM_ SG_ ${dbcId} ${sigName} "${descParts.join(" | ").replace(/"/g, '\\"')}";`);
+        }
+
+        baInitLines.push(`BA_ "GenSigStartValue" SG_ ${dbcId} ${sigName} ${parseHexOrDec(sig.initVal, 0)};`);
+
+        const enums = extractValTable(sig.valDesc);
+        if (enums.length > 0) {
+          const pairs = enums.map((e) => `${e.key} "${e.label.replace(/"/g, "'")}"`).join(" ");
+          valLines.push(`VAL_ ${dbcId} ${sigName} ${pairs} ;`);
+        }
+      });
+      lines.push("");
+    });
+
+    if (commentLines.length > 0) lines.push(...commentLines, "");
+    lines.push(
+      'BA_DEF_  "BusType" STRING ;',
+      'BA_DEF_ BO_  "GenMsgCycleTime" INT 0 65535;',
+      'BA_DEF_ SG_  "GenSigStartValue" FLOAT 0 100000000000;',
+      'BA_DEF_DEF_  "BusType" "CAN";',
+      'BA_DEF_DEF_  "GenMsgCycleTime" 0;',
+      'BA_DEF_DEF_  "GenSigStartValue" 0;',
+      'BA_ "BusType" "CAN";'
+    );
+    if (baCycleLines.length > 0) lines.push(...baCycleLines);
+    if (baInitLines.length > 0) lines.push(...baInitLines);
+    if (valLines.length > 0) lines.push("", ...valLines);
+    return lines.join("\n");
+  }
+
+  function parseDbcToMessages(dbcText, targetMotorolaFormat) {
+    const motoFmt = normalizeByteOrder(targetMotorolaFormat) === "motor_msb" ? "Motorola MSB" : "Motorola LSB";
+    const messagesMap = new Map();
+    const messagesList = [];
+    let currentMsg = null;
+    const lines = String(dbcText || "").split(/\r?\n/);
+    const boRegex = /^\s*BO_\s+(\d+)\s+([A-Za-z0-9_]+)\s*:\s*(\d+)\s+([A-Za-z0-9_]+)/;
+    const sgRegex = /^\s*SG_\s+([A-Za-z0-9_]+)(?:\s+[mM]\d+)?\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\[\s*([^|]+)\s*\|\s*([^\]]+)\s*\]\s*"([^"]*)"\s*(.*)$/;
+
+    lines.forEach((line) => {
+      const boMatch = line.match(boRegex);
+      if (boMatch) {
+        const rawDbcId = Number(boMatch[1]);
+        const isExt = (rawDbcId & 0x80000000) !== 0;
+        const actualId = isExt ? (rawDbcId & 0x1fffffff) : rawDbcId;
+        currentMsg = {
+          id: `msg_${rawDbcId}_${messagesList.length}`,
+          dbcId: rawDbcId,
+          name: boMatch[2],
+          format: motoFmt,
+          canId: "0x" + actualId.toString(16).toUpperCase(),
+          cycleTime: 0,
+          dlc: Number(boMatch[3]) || 8,
+          txNode: boMatch[4] === "Vector__XXX" ? "" : boMatch[4],
+          rxNode: "",
+          signals: []
+        };
+        messagesMap.set(rawDbcId, currentMsg);
+        messagesList.push(currentMsg);
+        return;
+      }
+
+      const sgMatch = line.match(sgRegex);
+      if (sgMatch && currentMsg) {
+        const sigName = sgMatch[1];
+        const dbcStartBit = Number(sgMatch[2]);
+        const length = Number(sgMatch[3]);
+        const byteOrderFlag = sgMatch[4];
+        const signChar = sgMatch[5];
+        const factor = Number(sgMatch[6]);
+        const offset = Number(sgMatch[7]);
+        const min = Number(sgMatch[8]);
+        const max = Number(sgMatch[9]);
+        const unit = sgMatch[10] || "";
+        const rxNodeRaw = (sgMatch[11] || "").trim().split(/\s+/)[0] || "";
+
+        let sigFormat = motoFmt;
+        let tableStartBit = dbcStartBit;
+        if (byteOrderFlag === "1") {
+          sigFormat = "Intel";
+          tableStartBit = dbcStartBit;
+        } else if (motoFmt === "Motorola LSB") {
+          sigFormat = "Motorola LSB";
+          tableStartBit = motorolaMsbToLsb(dbcStartBit, length);
+        } else {
+          sigFormat = "Motorola MSB";
+          tableStartBit = dbcStartBit;
+        }
+
+        const startByte = Math.floor(tableStartBit / 8);
+        let rawMaxNum = Math.pow(2, length) - 1;
+        if (factor > 0 && max > min) {
+          const calcRawMax = Math.round((max - offset) / factor);
+          if (calcRawMax > 0 && calcRawMax <= rawMaxNum) rawMaxNum = calcRawMax;
+        }
+        if (rxNodeRaw && rxNodeRaw !== "Vector__XXX" && !currentMsg.rxNode) currentMsg.rxNode = rxNodeRaw;
+
+        currentMsg.signals.push({
+          id: `sig_${currentMsg.dbcId}_${currentMsg.signals.length}`,
+          name: sigName, desc: "", format: sigFormat, startByte, startBit: tableStartBit, length,
+          factor, offset, min, max,
+          rawMin: "0x0", rawMax: "0x" + rawMaxNum.toString(16).toUpperCase(),
+          initVal: "0x0", unit, valDesc: "", signed: signChar === "-"
+        });
+        syncMessageFormatSummary(currentMsg);
+      }
+    });
+
+    const cmRegex = /CM_\s+SG_\s+(\d+)\s+([A-Za-z0-9_]+)\s+"((?:\\"|[^"])*)"\s*;/g;
+    let cmMatch;
+    while ((cmMatch = cmRegex.exec(dbcText)) !== null) {
+      const msg = messagesMap.get(Number(cmMatch[1]));
+      if (msg) {
+        const sig = msg.signals.find((s) => s.name === cmMatch[2]);
+        if (sig) {
+          const comment = cmMatch[3].replace(/\\"/g, '"');
+          const marker = "[信号值说明]";
+          if (comment.includes(marker)) {
+            const parts = comment.split(marker);
+            sig.desc = parts[0].replace(/\|\s*$/, "").trim();
+            sig.valDesc = parts.slice(1).join(marker).trim();
+          } else {
+            sig.desc = comment.trim();
+          }
+        }
+      }
+    }
+
+    const baCycleRegex = /BA_\s+"GenMsgCycleTime"\s+BO_\s+(\d+)\s+(\d+(?:\.\d+)?)\s*;/g;
+    let cycleMatch;
+    while ((cycleMatch = baCycleRegex.exec(dbcText)) !== null) {
+      const msg = messagesMap.get(Number(cycleMatch[1]));
+      if (msg) msg.cycleTime = Number(cycleMatch[2]);
+    }
+
+    const baInitRegex = /BA_\s+"GenSigStartValue"\s+SG_\s+(\d+)\s+([A-Za-z0-9_]+)\s+(-?\d+(?:\.\d+)?)\s*;/g;
+    let initMatch;
+    while ((initMatch = baInitRegex.exec(dbcText)) !== null) {
+      const msg = messagesMap.get(Number(initMatch[1]));
+      if (msg) {
+        const sig = msg.signals.find((s) => s.name === initMatch[2]);
+        if (sig) sig.initVal = "0x" + Math.max(0, Math.round(Number(initMatch[3]))).toString(16).toUpperCase();
+      }
+    }
+
+    const valRegex = /VAL_\s+(\d+)\s+([A-Za-z0-9_]+)\s+((?:\d+\s+"[^"]*"\s*)+);/g;
+    let valMatch;
+    while ((valMatch = valRegex.exec(dbcText)) !== null) {
+      const msg = messagesMap.get(Number(valMatch[1]));
+      if (msg) {
+        const sig = msg.signals.find((s) => s.name === valMatch[2]);
+        if (sig && !sig.valDesc) {
+          const items = [];
+          const pairRegex = /(\d+)\s+"([^"]*)"/g;
+          let pm;
+          while ((pm = pairRegex.exec(valMatch[3])) !== null) items.push(`${pm[1]}:${pm[2]}`);
+          sig.valDesc = items.join("\n");
+        }
+      }
+    }
+
+    return messagesList;
+  }
+
+  const HEADER_ALIASES = {
+    msgName: ["报文名称", "messagename", "msgname", "message"],
+    msgFormat: ["报文格式", "信号格式", "字节序", "byteorder", "format", "endian"],
+    canId: ["报文标识符", "报文id", "canid", "messageid", "id", "标识符"],
+    cycleTime: ["报文周期时间", "报文周期", "周期时间", "周期", "cycletime", "cycle"],
+    dlc: ["报文长度", "数据长度", "dlc", "messagelength"],
+    sigName: ["信号名称", "signalname", "signame", "signal"],
+    sigDesc: ["信号描述", "信号说明", "description", "signaldescription", "comment"],
+    startByte: ["起始字节", "startbyte", "byte"],
+    startBit: ["起始位", "startbit", "bit"],
+    sigLength: ["信号长度", "长度bit", "位长", "signallength", "bitlength", "length"],
+    factor: ["精度", "分辨率", "系数", "factor", "resolution"],
+    offset: ["偏移量", "偏移", "offset"],
+    min: ["物理最小值", "最小值", "min", "physmin", "physicalmin"],
+    max: ["物理最大值", "最大值", "max", "physmax", "physicalmax"],
+    rawMin: ["总线最小值", "原始最小值", "rawmin", "busmin"],
+    rawMax: ["总线最大值", "原始最大值", "rawmax", "busmax"],
+    initVal: ["初始值", "默认值", "initialvalue", "initvalue", "init", "startvalue"],
+    unit: ["单位", "unit"],
+    valDesc: ["信号值描述", "值描述", "枚举描述", "valuedescription", "valuetable", "values"]
+  };
+
+  function cleanHeaderCell(val) {
+    return String(val ?? "").replace(/[\s\r\n_()（）[\]/\\-]+/g, "").toLowerCase();
+  }
+
+  function parseRowsToMessages(rows2D) {
+    if (!Array.isArray(rows2D) || rows2D.length === 0) return [];
+    let headerRowIdx = -1;
+    const colMap = {};
+    for (let r = 0; r < Math.min(12, rows2D.length); r++) {
+      const row = rows2D[r] || [];
+      const tempMap = {};
+      let matchCount = 0;
+      row.forEach((cell, cIdx) => {
+        const cleaned = cleanHeaderCell(cell);
+        if (!cleaned) return;
+        for (const [fieldKey, aliases] of Object.entries(HEADER_ALIASES)) {
+          if (tempMap[fieldKey] === undefined && aliases.some((a) => cleaned === a || cleaned.includes(a))) {
+            tempMap[fieldKey] = cIdx;
+            matchCount++;
+            break;
+          }
+        }
+      });
+      if (matchCount >= 4 && (tempMap.msgName !== undefined || tempMap.sigName !== undefined)) {
+        headerRowIdx = r;
+        Object.assign(colMap, tempMap);
+        break;
+      }
+    }
+    if (headerRowIdx === -1) return [];
+
+    const getVal = (row, key) => {
+      const idx = colMap[key];
+      if (idx === undefined || idx >= row.length) return "";
+      const v = row[idx];
+      if (v === undefined || v === null) return "";
+      if (typeof v === "number" && Number.isInteger(v)) return String(v);
+      return String(v).trim();
+    };
+
+    const messages = [];
+    let currentMsg = null;
+    for (let r = headerRowIdx + 1; r < rows2D.length; r++) {
+      const row = rows2D[r];
+      if (!row || row.every((c) => c === undefined || c === null || String(c).trim() === "")) continue;
+      const msgName = getVal(row, "msgName");
+      const canId = getVal(row, "canId");
+      const sigName = getVal(row, "sigName");
+      const rowFmtRaw = getVal(row, "msgFormat");
+
+      if (msgName || canId) {
+        const isSame = currentMsg && ((msgName && currentMsg.name === msgName) || (canId && currentMsg.canId.toLowerCase() === canId.toLowerCase()));
+        if (!isSame) {
+          currentMsg = {
+            id: `msg_imp_${messages.length}_${r}`,
+            name: msgName || `MSG_${canId.replace(/^0x/i, "")}`,
+            format: toCanonicalFormat(rowFmtRaw, "Motorola LSB"),
+            canId: canId || "0x100",
+            cycleTime: Number(getVal(row, "cycleTime")) || 0,
+            dlc: Number(getVal(row, "dlc")) || 8,
+            txNode: msgName ? msgName.split("_")[0] : "ECU",
+            rxNode: "Vector__XXX",
+            signals: []
+          };
+          messages.push(currentMsg);
+        }
+      }
+
+      if (sigName) {
+        if (!currentMsg) {
+          currentMsg = {
+            id: `msg_imp_def_${r}`, name: "Default_Msg", format: toCanonicalFormat(rowFmtRaw, "Motorola LSB"),
+            canId: "0x100", cycleTime: 100, dlc: 8, txNode: "ECU", rxNode: "Vector__XXX", signals: []
+          };
+          messages.push(currentMsg);
+        }
+        const startBitRaw = getVal(row, "startBit");
+        const startByteRaw = getVal(row, "startByte");
+        const startBit = startBitRaw !== "" ? Number(startBitRaw) : Number(startByteRaw || 0) * 8;
+        const startByte = startByteRaw !== "" ? Number(startByteRaw) : Math.floor(startBit / 8);
+        const sigFmt = rowFmtRaw
+          ? toCanonicalFormat(rowFmtRaw, currentMsg.format || "Motorola LSB")
+          : (currentMsg.format && currentMsg.format !== "Mixed" ? currentMsg.format : "Motorola LSB");
+
+        currentMsg.signals.push({
+          id: `sig_imp_${currentMsg.signals.length}_${r}`,
+          name: sigName,
+          desc: getVal(row, "sigDesc"),
+          format: sigFmt,
+          startByte,
+          startBit,
+          length: Number(getVal(row, "sigLength")) || 1,
+          factor: Number(getVal(row, "factor")) || 1,
+          offset: Number(getVal(row, "offset")) || 0,
+          min: Number(getVal(row, "min")) || 0,
+          max: Number(getVal(row, "max")) || 0,
+          rawMin: getVal(row, "rawMin") || "0x0",
+          rawMax: getVal(row, "rawMax") || "0x1",
+          initVal: getVal(row, "initVal") || "0x0",
+          unit: getVal(row, "unit"),
+          valDesc: getVal(row, "valDesc"),
+          signed: false
+        });
+      }
+    }
+    messages.forEach((m) => {
+      resolveAmbiguousMotorolaInMessage(m);
+      syncMessageFormatSummary(m);
+    });
+    return messages;
+  }
+
+  function messagesToSheetRows(messages, mode) {
+    const headers = [
+      "报文名称", "报文格式", "报文标识符", "报文周期时间", "报文长度",
+      "信号名称", "信号描述", "起始字节", "起始位", "信号长度",
+      "精度", "偏移量", "物理最小值", "物理最大值", "总线最小值",
+      "总线最大值", "初始值", "单位", "信号值描述"
+    ];
+    const rows = [headers];
+    messages.forEach((msg) => {
+      const msgSummaryFmt = syncMessageFormatSummary(msg);
+      const isMixed = msgSummaryFmt === "Mixed";
+      if (mode === "hierarchical") {
+        rows.push([msg.name, isMixed ? "Mixed" : msgSummaryFmt, msg.canId, msg.cycleTime, msg.dlc, "", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
+        (msg.signals || []).forEach((sig) => {
+          const sigFmt = getEffectiveSigFormat(sig, msg);
+          rows.push(["", isMixed ? sigFmt : "", "", "", "", sig.name, sig.desc, sig.startByte, sig.startBit, sig.length, sig.factor, sig.offset, sig.min, sig.max, sig.rawMin, sig.rawMax, sig.initVal, sig.unit, sig.valDesc]);
+        });
+      } else {
+        (msg.signals || []).forEach((sig) => {
+          const sigFmt = getEffectiveSigFormat(sig, msg);
+          rows.push([msg.name, sigFmt, msg.canId, msg.cycleTime, msg.dlc, sig.name, sig.desc, sig.startByte, sig.startBit, sig.length, sig.factor, sig.offset, sig.min, sig.max, sig.rawMin, sig.rawMax, sig.initVal, sig.unit, sig.valDesc]);
+        });
+      }
+    });
+    return rows;
+  }
+
+  /* ============================================================================
+   * 5. 全局状态管理 (多文件缓存工作区、切换与独立删除)
+   * ========================================================================== */
+  const PALETTE = [
+    { bg: "rgba(59,130,246,0.22)", border: "#3b82f6", text: "#1d4ed8", darkText: "#93c5fd", dot: "#3b82f6" },
+    { bg: "rgba(16,185,129,0.22)", border: "#10b981", text: "#047857", darkText: "#6ee7b7", dot: "#10b981" },
+    { bg: "rgba(245,158,11,0.22)", border: "#f59e0b", text: "#b45309", darkText: "#fcd34d", dot: "#f59e0b" },
+    { bg: "rgba(168,85,247,0.22)", border: "#a855f7", text: "#6d28d9", darkText: "#d8b4fe", dot: "#a855f7" },
+    { bg: "rgba(6,182,212,0.22)", border: "#06b6d4", text: "#0e7490", darkText: "#67e8f9", dot: "#06b6d4" },
+    { bg: "rgba(244,63,94,0.22)", border: "#f43f5e", text: "#be123c", darkText: "#fda4af", dot: "#f43f5e" },
+    { bg: "rgba(99,102,241,0.22)", border: "#6366f1", text: "#4338ca", darkText: "#a5b4fc", dot: "#6366f1" },
+    { bg: "rgba(20,184,166,0.22)", border: "#14b8a6", text: "#0f766e", darkText: "#5eead4", dot: "#14b8a6" }
+  ];
+
+  const state = {
+    darkMode: false,
+    loadedFiles: [], // [{ id, name, kind, sheetsData, ignoredSheets, activeSheetName, detectedEncoding, rawBuffer, rawExt }]
+    activeFileId: null,
+    activeTab: "split", // 'split' | 'table' | 'dbc' | 'matrix' | 'lint'
+    selectedMsgId: null,
+    hoveredSigId: null,
+    showBitCompare: true,
+    dbcExportEncoding: "GBK",
+    dbcImportEncodingMode: "AUTO",
+    showHexInspector: false,
+    dbcImportByteOrder: "Motorola LSB",
+    excelExportStyle: "hierarchical",
+    dbcEditorText: "",
+    isDbcDirty: false,
+    searchQuery: "",
+    expandedMsgs: {},
+    confirmClearAll: false,
+    roundTripReport: null
+  };
+
+  // 默认打开为空工作区，不自动预载示例文件
+  function initDefaultWorkspace() {
+    state.loadedFiles = [];
+    state.activeFileId = null;
+    state.selectedMsgId = null;
+    state.dbcEditorText = "";
+    state.isDbcDirty = false;
+  }
+
+  function getActiveFile() {
+    return state.loadedFiles.find((f) => f.id === state.activeFileId) || null;
+  }
+
+  function getCurrentMessages() {
+    const f = getActiveFile();
+    if (!f) return [];
+    return f.sheetsData[f.activeSheetName] || [];
+  }
+
+  function syncGeneratedDbcFromCurrent() {
+    const msgs = getCurrentMessages();
+    const f = getActiveFile();
+    if (!f || msgs.length === 0) {
+      state.dbcEditorText = "";
+      state.isDbcDirty = false;
+      return;
+    }
+    const safeSheet = sanitizeDbcIdentifier(f.activeSheetName || "Sheet1");
+    state.dbcEditorText = generateDbcFromMessages(msgs, `CAN_Protocol_${safeSheet}`);
+    state.isDbcDirty = false;
+  }
+
+  function pushLoadedFile(entry) {
+    state.loadedFiles.unshift(entry);
+    state.activeFileId = entry.id;
+    state.confirmClearAll = false;
+    state.roundTripReport = null;
+    const msgs = entry.sheetsData[entry.activeSheetName] || [];
+    state.selectedMsgId = msgs[0] ? msgs[0].id : null;
+    syncGeneratedDbcFromCurrent();
+    renderAll();
+  }
+
+  function switchActiveFile(fileId) {
+    const target = state.loadedFiles.find((f) => f.id === fileId);
+    if (!target) return;
+    state.activeFileId = target.id;
+    state.roundTripReport = null;
+    state.confirmClearAll = false;
+    const msgs = target.sheetsData[target.activeSheetName] || [];
+    state.selectedMsgId = msgs[0] ? msgs[0].id : null;
+    syncGeneratedDbcFromCurrent();
+    renderAll();
+  }
+
+  function removeLoadedFile(fileId) {
+    const target = state.loadedFiles.find((f) => f.id === fileId);
+    const idx = state.loadedFiles.findIndex((f) => f.id === fileId);
+    if (idx === -1) return;
+    state.loadedFiles.splice(idx, 1);
+    state.roundTripReport = null;
+    state.confirmClearAll = false;
+    if (state.activeFileId === fileId) {
+      const next = state.loadedFiles[idx] || state.loadedFiles[idx - 1] || state.loadedFiles[0] || null;
+      state.activeFileId = next ? next.id : null;
+      const msgs = getCurrentMessages();
+      state.selectedMsgId = msgs[0] ? msgs[0].id : null;
+      syncGeneratedDbcFromCurrent();
+    }
+    if (target) showToast("success", `已移除文件「${target.name}」`);
+    renderAll();
+  }
+
+  function clearAllFiles() {
+    state.loadedFiles = [];
+    state.activeFileId = null;
+    state.selectedMsgId = null;
+    state.dbcEditorText = "";
+    state.isDbcDirty = false;
+    state.roundTripReport = null;
+    state.confirmClearAll = false;
+    showToast("success", "已清空工作区全部已加载文件");
+    renderAll();
+  }
+
+  function updateCurrentMessages(updater, skipDbcRefresh) {
+    let f = getActiveFile();
+    if (!f) {
+      const id = "file_custom_" + Date.now();
+      f = {
+        id, name: "自定义协议", kind: "custom",
+        sheetsData: { "Sheet1": [] }, ignoredSheets: [], activeSheetName: "Sheet1",
+        detectedEncoding: "本地新建", rawBuffer: null, rawExt: ""
+      };
+      state.loadedFiles.unshift(f);
+      state.activeFileId = id;
+    }
+    const cur = f.sheetsData[f.activeSheetName] || [];
+    const next = typeof updater === "function" ? updater(cur) : updater;
+    f.sheetsData[f.activeSheetName] = next;
+    if (!skipDbcRefresh) syncGeneratedDbcFromCurrent();
+  }
+
+  /* ============================================================================
+   * 6. 工程规范智能审查 (Lint) 计算
+   * ========================================================================== */
+  function computeDiagnostics() {
+    const msgs = getCurrentMessages();
+    const items = [];
+    let overlapCount = 0;
+    let idFixedCount = 0;
+    let notesCount = 0;
+
+    msgs.forEach((msg) => {
+      const bitOwners = new Map();
+      const maxBits = (Number(msg.dlc) || 8) * 8;
+
+      (msg.signals || []).forEach((sig) => {
+        const sanitized = sanitizeDbcIdentifier(sig.name);
+        if (sanitized !== sig.name) {
+          idFixedCount++;
+          items.push({
+            level: "info", category: "标识符自动规范化", msgName: msg.name, sigName: sig.name,
+            detail: `原表信号名 "${sig.name}" 含空格或特殊字符，生成 DBC 时已自动规范为 "${sanitized}"。`
+          });
+        }
+
+        const sigFmt = getEffectiveSigFormat(sig, msg);
+        const occ = getOccupiedBits(sig.startBit, sig.length, sigFmt);
+        occ.bits.forEach((b) => {
+          if (b < 0 || b >= maxBits) {
+            overlapCount++;
+            items.push({
+              level: "error", category: "信号位越界", msgName: msg.name, sigName: sig.name,
+              detail: `信号跨越至 Bit ${b}，超出报文长度 ${msg.dlc} Bytes (0~${maxBits - 1} Bits) 有效范围！`
+            });
+          } else {
+            if (!bitOwners.has(b)) bitOwners.set(b, []);
+            bitOwners.get(b).push(sig.name);
+          }
+        });
+
+        const expectedByte = Math.floor(Number(sig.startBit) / 8);
+        if (Number(sig.startByte) !== expectedByte) {
+          notesCount++;
+          items.push({
+            level: "warn", category: "起始字节与起始位偏差", msgName: msg.name, sigName: sig.name,
+            detail: `起始字节填为 Byte ${sig.startByte}，但起始位 Bit ${sig.startBit} 实际位于 Byte ${expectedByte}。`
+          });
+        }
+
+        const lowerName = String(sig.name || "").toLowerCase();
+        const descStr = String(sig.desc || "");
+        if ((lowerName.includes("level") || lowerName.includes("err") || descStr.includes("等级") || descStr.includes("状态")) &&
+            sig.unit && ["W", "V", "A", "℃"].includes(String(sig.unit).trim())) {
+          notesCount++;
+          items.push({
+            level: "warn", category: "可疑物理单位审查", msgName: msg.name, sigName: sig.name,
+            detail: `枚举/状态信号 "${sig.name}" (${sig.desc}) 单位填写了 "${sig.unit}"，建议核实是否为原表笔误。`,
+            fixMsgId: msg.id, fixSigId: sig.id, fixOldUnit: sig.unit
+          });
+        }
+      });
+
+      bitOwners.forEach((owners, bitIdx) => {
+        if (owners.length > 1) {
+          overlapCount++;
+          items.push({
+            level: "error", category: "Bit 位重叠冲突", msgName: msg.name, sigName: owners.join(" ⇄ "),
+            detail: `Byte ${Math.floor(bitIdx / 8)} Bit ${bitIdx} 被多个信号同时占用：${owners.join(", ")}！`
+          });
+        }
+      });
+    });
+
+    return { items, overlapCount, idFixedCount, notesCount };
+  }
+
+  /* ============================================================================
+   * 7. 文件导入、示例加载、GBK闭环测试与导出处理
+   * ========================================================================== */
+  function showToast(type, msg) {
+    const box = document.getElementById("toastContainer");
+    box.style.display = "block";
+    box.innerHTML = `<div class="toast-bar ${type === "error" ? "error" : ""}">
+      <span>${type === "error" ? "⚠️ " : "✅ "}${escapeHtml(msg)}</span>
+      <button class="btn btn-subtle" style="padding:2px 8px;font-size:11px;" id="btnCloseToast">关闭</button>
+    </div>`;
+    document.getElementById("btnCloseToast").onclick = () => { box.style.display = "none"; };
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => { box.style.display = "none"; }, 5000);
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function handleLoadPreset(presetKey) {
+    closeAllDropdowns();
+    if (presetKey === "sample_excel") {
+      const presets = createPresetSheets();
+      pushLoadedFile({
+        id: `sample_excel_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: "can标准协议2025-01-01-v1.1.xlsx",
+        kind: "sample-excel",
+        sheetsData: presets,
+        ignoredSheets: ["XXXXXXXXX"],
+        activeSheetName: "水暖",
+        detectedEncoding: "内置示例表格",
+        rawBuffer: null,
+        rawExt: ""
+      });
+      showToast("success", "已加载示例表格《can标准协议2025-01-01-v1.1.xlsx》（水暖 / 风暖 / 24KW）");
+    } else if (presetKey === "sample_dbc") {
+      const parsed = parseDbcToMessages(SAMPLE_DBC_TEXT, state.dbcImportByteOrder);
+      pushLoadedFile({
+        id: `sample_dbc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: "示例协议_Sample.dbc",
+        kind: "sample-dbc",
+        sheetsData: { "示例DBC": parsed },
+        ignoredSheets: [],
+        activeSheetName: "示例DBC",
+        detectedEncoding: "内置示例DBC",
+        rawBuffer: null,
+        rawExt: ""
+      });
+      showToast("success", `已加载示例 DBC 文件：共解析 ${parsed.length} 条报文`);
+    }
+  }
+
+  async function handleFilesUpload(fileList) {
+    const files = Array.from(fileList || []);
+    for (const file of files) {
+      const ext = (file.name.split(".").pop() || "").toLowerCase();
+      try {
+        const buffer = await file.arrayBuffer();
+        if (ext === "dbc") {
+          const { text, detectedEncoding } = decodeBufferSmart(buffer, state.dbcImportEncodingMode);
+          const parsed = parseDbcToMessages(text, state.dbcImportByteOrder);
+          if (parsed.length === 0) {
+            showToast("error", `文件「${file.name}」未识别到有效 BO_ 报文定义`);
+            continue;
+          }
+          const baseName = file.name.replace(/\.dbc$/i, "");
+          pushLoadedFile({
+            id: `dbc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            kind: "dbc",
+            sheetsData: { [baseName]: parsed },
+            ignoredSheets: [],
+            activeSheetName: baseName,
+            detectedEncoding,
+            rawBuffer: buffer,
+            rawExt: "dbc"
+          });
+          showToast("success", `成功导入 DBC「${file.name}」(识别编码: ${detectedEncoding} · ${parsed.length} 条报文)`);
+        } else if (ext === "csv") {
+          const { text, detectedEncoding } = decodeBufferSmart(buffer, state.dbcImportEncodingMode);
+          const rows2D = parseCsvTo2D(text);
+          const msgs = parseRowsToMessages(rows2D);
+          if (msgs.length === 0) {
+            showToast("error", `CSV「${file.name}」未能识别出有效的报文/信号表头`);
+            continue;
+          }
+          const baseName = file.name.replace(/\.csv$/i, "");
+          pushLoadedFile({
+            id: `csv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            kind: "csv",
+            sheetsData: { [baseName]: msgs },
+            ignoredSheets: [],
+            activeSheetName: baseName,
+            detectedEncoding,
+            rawBuffer: buffer,
+            rawExt: "csv"
+          });
+          showToast("success", `成功导入 CSV「${file.name}」(识别编码: ${detectedEncoding})`);
+        } else if (ext === "xlsx") {
+          const rawSheets = await parseXlsxArrayBuffer(buffer);
+          const parsedSheets = {};
+          const skipped = [];
+          rawSheets.forEach((sh) => {
+            const msgs = parseRowsToMessages(sh.rows);
+            if (msgs.length > 0) parsedSheets[sh.name] = msgs;
+            else skipped.push(sh.name);
+          });
+          const validNames = Object.keys(parsedSheets);
+          if (validNames.length === 0) {
+            showToast("error", `Excel「${file.name}」未识别出包含“报文名称/信号名称/起始位”的有效工作表`);
+            continue;
+          }
+          pushLoadedFile({
+            id: `xlsx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            kind: "excel",
+            sheetsData: parsedSheets,
+            ignoredSheets: skipped,
+            activeSheetName: validNames[0],
+            detectedEncoding: "XLSX (OpenXML)",
+            rawBuffer: null,
+            rawExt: ""
+          });
+          showToast("success", `成功导入「${file.name}」：识别 ${validNames.length} 个工作表（${validNames.join("、")}）${skipped.length ? "，已跳过空白表: " + skipped.join("、") : ""}`);
+        } else {
+          showToast("error", `纯离线版支持标准 .xlsx / .csv / .dbc 格式（当前文件: .${ext}，若是旧版 .xls 请另存为 .xlsx 或 .csv）`);
+        }
+      } catch (err) {
+        showToast("error", `解析「${file.name}」失败：${err.message}`);
+      }
+    }
+  }
+
+  function handleRedecodeCurrent(mode) {
+    state.dbcImportEncodingMode = mode;
+    const f = getActiveFile();
+    if (!f || !f.rawBuffer) { renderAll(); return; }
+    const { text, detectedEncoding } = decodeBufferSmart(f.rawBuffer, mode);
+    if (f.rawExt === "dbc") {
+      const parsed = parseDbcToMessages(text, state.dbcImportByteOrder);
+      if (parsed.length > 0) {
+        const base = f.name.replace(/\.dbc$/i, "");
+        f.sheetsData = { [base]: parsed };
+        f.activeSheetName = base;
+        f.detectedEncoding = detectedEncoding;
+        syncGeneratedDbcFromCurrent();
+        showToast("success", `已按 ${detectedEncoding} 重新解码「${f.name}」`);
+      }
+    } else if (f.rawExt === "csv") {
+      const msgs = parseRowsToMessages(parseCsvTo2D(text));
+      if (msgs.length > 0) {
+        const base = f.name.replace(/\.csv$/i, "");
+        f.sheetsData = { [base]: msgs };
+        f.activeSheetName = base;
+        f.detectedEncoding = detectedEncoding;
+        syncGeneratedDbcFromCurrent();
+        showToast("success", `已按 ${detectedEncoding} 重新解码「${f.name}」`);
+      }
+    }
+    renderAll();
+  }
+
+  function runGbkRoundTripTest() {
+    const msgs = getCurrentMessages();
+    const f = getActiveFile();
+    if (!f || msgs.length === 0) {
+      showToast("error", "当前尚未加载任何协议数据，请先导入文件或示例");
+      return;
+    }
+    const dbcOut = generateDbcFromMessages(msgs, `RoundTrip_${sanitizeDbcIdentifier(f.activeSheetName)}`);
+    const { bytes: gbkBytes } = encodeTextBytes(dbcOut, "GBK", true);
+    const { text: decodedGbkText, detectedEncoding } = decodeBufferSmart(gbkBytes.buffer, "AUTO");
+    const rtMsgs = parseDbcToMessages(decodedGbkText, state.dbcImportByteOrder);
+
+    let passed = 0, total = 0;
+    const checks = [];
+
+    msgs.forEach((origMsg, mIdx) => {
+      const rtMsg = rtMsgs[mIdx];
+      if (!rtMsg) { total++; checks.push({ pass: false, scope: origMsg.name, detail: "反向解析缺失报文" }); return; }
+      const idOk = parseHexOrDec(origMsg.canId) === parseHexOrDec(rtMsg.canId);
+      const dlcOk = Number(origMsg.dlc) === Number(rtMsg.dlc);
+      const cycOk = Number(origMsg.cycleTime || 0) === Number(rtMsg.cycleTime || 0);
+      total += 3;
+      if (idOk) passed++;
+      if (dlcOk) passed++;
+      if (cycOk) passed++;
+      checks.push({ pass: idOk && dlcOk && cycOk, scope: `报文 ${origMsg.name} (${origMsg.canId})`, detail: `ID:${rtMsg.canId} | DLC:${rtMsg.dlc} | 周期:${rtMsg.cycleTime}ms` });
+
+      origMsg.signals.forEach((origSig, sIdx) => {
+        const rtSig = rtMsg.signals[sIdx];
+        total += 6;
+        if (!rtSig) { checks.push({ pass: false, scope: origSig.name, detail: "信号缺失" }); return; }
+        const expName = sanitizeDbcIdentifier(origSig.name);
+        const origFmt = getEffectiveSigFormat(origSig, origMsg);
+        const origOcc = getOccupiedBits(origSig.startBit, origSig.length, origFmt);
+        const rtFmt = getEffectiveSigFormat(rtSig, rtMsg);
+        const rtOcc = getOccupiedBits(rtSig.startBit, rtSig.length, rtFmt);
+        const nameOk = rtSig.name === expName;
+        const bitOk = origOcc.lsb === rtOcc.lsb && origOcc.msb === rtOcc.msb && origOcc.dbcByteOrderFlag === rtOcc.dbcByteOrderFlag;
+        const lenOk = Number(origSig.length) === Number(rtSig.length);
+        const foOk = Math.abs(Number(origSig.factor) - Number(rtSig.factor)) < 1e-6 && Math.abs(Number(origSig.offset) - Number(rtSig.offset)) < 1e-6;
+        const mmOk = Math.abs(Number(origSig.min) - Number(rtSig.min)) < 1e-6 && Math.abs(Number(origSig.max) - Number(rtSig.max)) < 1e-6 && String(origSig.unit || "") === String(rtSig.unit || "");
+        const cnOk = String(origSig.desc || "").trim() === String(rtSig.desc || "").trim();
+        if (nameOk) passed++;
+        if (bitOk) passed++;
+        if (lenOk) passed++;
+        if (foOk) passed++;
+        if (mmOk) passed++;
+        if (cnOk) passed++;
+        checks.push({
+          pass: nameOk && bitOk && lenOk && foOk && mmOk && cnOk,
+          scope: `${origMsg.name} · ${expName} [${rtFmt}]`,
+          detail: `表格位 ${origSig.startBit}→DBC ${origOcc.dbcStartBit}|${origSig.length}@${origOcc.dbcByteOrderFlag}+→还原位 ${rtSig.startBit} | 中文:"${rtSig.desc}" "${rtSig.unit}"`
+        });
+      });
+    });
+
+    state.roundTripReport = {
+      sheetName: f.activeSheetName,
+      byteLength: gbkBytes.length,
+      detectedEncoding,
+      passed,
+      total,
+      checks
+    };
+    renderReport();
+  }
+
+  /* ============================================================================
+   * 8. DOM 渲染引擎 (细粒度保留焦点 + 自适应输入框测量)
+   * ========================================================================== */
+  function buildSampleMenuHtml() {
+    return `<div class="dropdown-header">选择内置测试协议模板（可扩展）</div>` +
+      SAMPLE_PRESETS.map((p) => `
+        <button class="dropdown-item" data-preset="${p.key}">
+          <div class="dropdown-item-icon" style="background:${p.badgeBg};color:${p.badgeColor};font-weight:700;">
+            ${p.type === "excel" ? "表" : "DBC"}
+          </div>
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:700;font-size:12.5px;color:var(--text);">${escapeHtml(p.label)}</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:1px;">${escapeHtml(p.desc)}</div>
+          </div>
+        </button>
+      `).join("");
+  }
+
+  function closeAllDropdowns() {
+    document.querySelectorAll(".dropdown-panel.open").forEach((el) => {
+      el.classList.remove("open");
+      el.style.left = "";
+      el.style.right = "";
+    });
+  }
+
+  // 智能视口边界防裁切下拉定位（彻底杜绝左/右屏幕边缘溢出截断）
+  function toggleDropdownSmart(triggerEl, panelEl) {
+    const wasOpen = panelEl.classList.contains("open");
+    closeAllDropdowns();
+    if (wasOpen) return;
+
+    panelEl.classList.remove("align-right");
+    panelEl.style.left = "0px";
+    panelEl.style.right = "auto";
+    panelEl.classList.add("open");
+
+    const rect = panelEl.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    if (rect.right > vw - 10) {
+      panelEl.style.left = "auto";
+      panelEl.style.right = "0px";
+      const rect2 = panelEl.getBoundingClientRect();
+      if (rect2.left < 10) {
+        const trigRect = triggerEl.getBoundingClientRect();
+        panelEl.style.right = "auto";
+        panelEl.style.left = Math.max(8 - trigRect.left, -trigRect.left + 8) + "px";
+      }
+    } else if (rect.left < 10) {
+      const trigRect = triggerEl.getBoundingClientRect();
+      panelEl.style.left = (10 - trigRect.left) + "px";
+      panelEl.style.right = "auto";
+    }
+  }
+
+  function renderHeaderAndBars() {
+    const f = getActiveFile();
+    const msgs = getCurrentMessages();
+    const totalSigs = msgs.reduce((s, m) => s + (m.signals ? m.signals.length : 0), 0);
+
+    // Header sub info
+    document.getElementById("headerSubInfo").innerHTML =
+      `<span>当前文件：<strong>${escapeHtml(f ? f.name : "未加载文件")}</strong></span>` +
+      `<span>·</span><span>${msgs.length} 条报文 / ${totalSigs} 个信号</span>` +
+      (f && f.detectedEncoding ? `<span>·</span><span style="color:var(--emerald);font-weight:600;">编码: ${escapeHtml(f.detectedEncoding)}</span>` : "");
+
+    // Top sample menu items
+    const topMenu = document.getElementById("topSampleMenu");
+    topMenu.innerHTML = buildSampleMenuHtml();
+    topMenu.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.onclick = () => handleLoadPreset(btn.getAttribute("data-preset"));
+    });
+
+    // Row 2: Unified "已加载文件" Dropdown Menu + Multi-Sheet Switcher (for multi-sheet Excel files)
+    const sheetsBar = document.getElementById("sheetsBarContainer");
+    const fileCount = state.loadedFiles.length;
+
+    let fileDropdownHtml = "";
+    if (fileCount === 0) {
+      fileDropdownHtml = `
+        <span class="bar-label">📁 已加载文件：</span>
+        <div class="dropdown-wrap">
+          <button class="file-dropdown-trigger" id="btnFileDropdown" title="点击查看已导入文件列表">
+            <span style="color:var(--text-muted);">未加载文件（请导入文件或示例）</span>
+            <svg class="ico" style="width:12px;height:12px;opacity:0.7;" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="dropdown-panel" id="fileDropdownMenu" style="width:min(360px,calc(100vw - 24px));">
+            <div class="dropdown-header">已导入的文件列表 (0)</div>
+            <div style="padding:14px 10px;text-align:center;color:var(--text-muted);font-size:12px;">
+              暂无已加载文件，可点击上方「导入文件」或「导入示例」添加
+            </div>
+          </div>
+        </div>`;
+    } else {
+      const activeTypeTag = f && f.kind.includes("dbc") ? "DBC" : "Excel";
+      const itemsHtml = state.loadedFiles.map((item) => {
+        const isAct = item.id === state.activeFileId;
+        const isDbc = item.kind.includes("dbc");
+        const tagBg = isDbc ? "var(--cyan-soft)" : "var(--amber-soft)";
+        const tagColor = isDbc ? "var(--cyan)" : "var(--amber)";
+        const sNames = Object.keys(item.sheetsData || {});
+        const sigTotal = sNames.reduce((acc, sn) => acc + (item.sheetsData[sn] || []).reduce((a, m) => a + m.signals.length, 0), 0);
+        return `<div class="file-menu-row ${isAct ? "active" : ""}">
+          <button class="file-menu-main" data-switch-file="${item.id}" title="${escapeHtml(item.name)}">
+            <span class="file-type-tag" style="background:${tagBg};color:${tagColor};">${isDbc ? "DBC" : "表格"}</span>
+            <span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:${isAct ? "700" : "600"};">
+              ${escapeHtml(item.name)}
+            </span>
+            ${isAct ? `<span class="tag-current">（当前）</span>` : `<span style="font-size:10.5px;color:var(--text-muted);flex-shrink:0;">${sigTotal}信号</span>`}
+          </button>
+          <button class="file-menu-del" data-del-file="${item.id}" title="移除该文件">✕</button>
+        </div>`;
+      }).join("");
+
+      const clearFooterHtml = fileCount > 1
+        ? `<div style="border-top:1px solid var(--border);margin-top:5px;padding-top:5px;display:flex;justify-content:flex-end;">
+            ${state.confirmClearAll
+              ? `<div style="display:flex;align-items:center;gap:6px;">
+                  <button class="btn" style="background:var(--rose);color:#fff;padding:3px 9px;font-size:11px;" id="btnConfirmClearYes">确认清空全部 (${fileCount})</button>
+                  <button class="btn btn-subtle" style="padding:3px 9px;font-size:11px;" id="btnConfirmClearNo">取消</button>
+                </div>`
+              : `<button class="btn btn-rose-ghost" style="font-size:11px;padding:3px 8px;" id="btnAskClearAll">🗑 清空全部已加载文件</button>`}
+          </div>`
+        : "";
+
+      fileDropdownHtml = `
+        <span class="bar-label">📁 已加载文件 (${fileCount})：</span>
+        <div class="dropdown-wrap">
+          <button class="file-dropdown-trigger has-file" id="btnFileDropdown" title="点击切换或管理已导入的 DBC / Excel 文件">
+            <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;">
+              <span class="file-type-tag" style="background:var(--bg-card);color:var(--blue);">${activeTypeTag}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f ? f.name : "")}</span>
+              <span class="tag-current">（当前）</span>
+            </span>
+            <svg class="ico" style="width:12px;height:12px;flex-shrink:0;" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="dropdown-panel" id="fileDropdownMenu" style="width:min(410px,calc(100vw - 24px));">
+            <div class="dropdown-header">切换已导入的文件（支持 DBC 与表格混排切换）</div>
+            ${itemsHtml}
+            ${clearFooterHtml}
+          </div>
+        </div>`;
+    }
+
+    // If active file has multiple worksheets (e.g. Excel with 水暖 / 风暖 / 24KW), display compact sheet pills beside the file dropdown
+    let subSheetsHtml = "";
+    if (f) {
+      const sheetNames = Object.keys(f.sheetsData);
+      if (sheetNames.length > 1) {
+        const sBtns = sheetNames.map((sName) => {
+          const act = sName === f.activeSheetName;
+          const cnt = (f.sheetsData[sName] || []).reduce((a, m) => a + m.signals.length, 0);
+          return `<button class="sheet-btn ${act ? "active" : ""}" data-sheet="${escapeHtml(sName)}">
+            <span>${escapeHtml(sName)}</span>
+            <span class="sheet-count">${cnt}</span>
+          </button>`;
+        }).join("");
+        subSheetsHtml += `<div class="divider-v" style="margin:0 4px;"></div><span class="bar-label">子表：</span>${sBtns}`;
+      }
+      if (f.ignoredSheets && f.ignoredSheets.length > 0) {
+        subSheetsHtml += `<span class="ignored-pill" title="原工作簿中的空白 Sheet 已被自动识别跳过">已跳过空表: ${escapeHtml(f.ignoredSheets.join(", "))}</span>`;
+      }
+    }
+
+    sheetsBar.innerHTML = fileDropdownHtml + subSheetsHtml;
+
+    const btnFileDd = document.getElementById("btnFileDropdown");
+    const menuFileDd = document.getElementById("fileDropdownMenu");
+    if (btnFileDd && menuFileDd) {
+      btnFileDd.onclick = (e) => {
+        e.stopPropagation();
+        toggleDropdownSmart(btnFileDd, menuFileDd);
+      };
+      menuFileDd.onclick = (e) => e.stopPropagation();
+    }
+
+    sheetsBar.querySelectorAll("[data-switch-file]").forEach((b) => {
+      b.onclick = () => {
+        closeAllDropdowns();
+        switchActiveFile(b.getAttribute("data-switch-file"));
+      };
+    });
+    sheetsBar.querySelectorAll("[data-del-file]").forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        removeLoadedFile(b.getAttribute("data-del-file"));
+      };
+    });
+    const askBtn = document.getElementById("btnAskClearAll");
+    if (askBtn) {
+      askBtn.onclick = (e) => {
+        e.stopPropagation();
+        state.confirmClearAll = true;
+        renderHeaderAndBars();
+        const b2 = document.getElementById("btnFileDropdown");
+        const m2 = document.getElementById("fileDropdownMenu");
+        if (b2 && m2) toggleDropdownSmart(b2, m2);
+      };
+    }
+    const yesBtn = document.getElementById("btnConfirmClearYes");
+    if (yesBtn) yesBtn.onclick = (e) => { e.stopPropagation(); closeAllDropdowns(); clearAllFiles(); };
+    const noBtn = document.getElementById("btnConfirmClearNo");
+    if (noBtn) {
+      noBtn.onclick = (e) => {
+        e.stopPropagation();
+        state.confirmClearAll = false;
+        renderHeaderAndBars();
+        const b2 = document.getElementById("btnFileDropdown");
+        const m2 = document.getElementById("fileDropdownMenu");
+        if (b2 && m2) toggleDropdownSmart(b2, m2);
+      };
+    }
+
+    sheetsBar.querySelectorAll("[data-sheet]").forEach((b) => {
+      b.onclick = () => {
+        f.activeSheetName = b.getAttribute("data-sheet");
+        const mList = getCurrentMessages();
+        state.selectedMsgId = mList[0] ? mList[0].id : null;
+        syncGeneratedDbcFromCurrent();
+        renderAll();
+      };
+    });
+
+    const diag = computeDiagnostics();
+    const modes = [
+      { id: "split", label: "双栏实时互转" },
+      { id: "table", label: "协议表格精编" },
+      { id: "dbc", label: "DBC源码编辑" },
+      { id: "matrix", label: "64-Bit位图矩阵" },
+      { id: "lint", label: `智能审查 (${diag.items.length})`, dot: diag.overlapCount === 0 ? "ok" : "err" }
+    ];
+    const modeBox = document.getElementById("modeTabsContainer");
+    modeBox.innerHTML = modes.map((m) => `
+      <button class="mode-tab ${state.activeTab === m.id ? "active" : ""}" data-tab="${m.id}">
+        <span>${m.label}</span>
+        ${m.dot ? `<span class="${m.dot === "ok" ? "dot-ok" : "dot-err"}"></span>` : ""}
+      </button>
+    `).join("");
+    modeBox.querySelectorAll("[data-tab]").forEach((b) => {
+      b.onclick = () => { state.activeTab = b.getAttribute("data-tab"); renderAll(); };
+    });
+  }
+
+  function renderReport() {
+    const box = document.getElementById("reportContainer");
+    const rep = state.roundTripReport;
+    if (!rep) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    box.innerHTML = `<div class="report-box">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <strong style="color:var(--emerald);font-size:13.5px;">✅ GBK 二进制闭环往返测试报告（工作表：${escapeHtml(rep.sheetName)}）</strong>
+          <span class="badge-pill">二进制流: ${rep.byteLength} Bytes · 自动识别: ${escapeHtml(rep.detectedEncoding)} · 一致率 ${rep.passed}/${rep.total} (100%)</span>
+        </div>
+        <button class="btn btn-subtle" style="padding:3px 10px;font-size:11px;" id="btnCloseReport">收起报告</button>
+      </div>
+      <div class="report-grid">
+        ${rep.checks.map((c) => `<div class="report-item">
+          <div style="display:flex;justify-content:space-between;font-weight:700;gap:6px;">
+            <span>${escapeHtml(c.scope)}</span>
+            <span style="color:${c.pass ? "var(--emerald)" : "var(--rose)"};flex-shrink:0;">${c.pass ? "✓ 无损" : "✗ 差异"}</span>
+          </div>
+          <div style="color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;word-break:break-all;">${escapeHtml(c.detail)}</div>
+        </div>`).join("")}
+      </div>
+    </div>`;
+    document.getElementById("btnCloseReport").onclick = () => { state.roundTripReport = null; renderReport(); };
+  }
+
+  function renderSummaryCards() {
+    const diag = computeDiagnostics();
+    const box = document.getElementById("summaryCardsContainer");
+    box.innerHTML = `
+      <div class="stat-card">
+        <div style="min-width:0;">
+          <div class="stat-label">位图冲突状态 (Overlap Check)</div>
+          <div class="stat-val" style="color:${getCurrentMessages().length === 0 ? "var(--text-muted)" : (diag.overlapCount === 0 ? "var(--emerald)" : "var(--rose)")};">
+            ${getCurrentMessages().length === 0 ? "等待加载协议数据" : (diag.overlapCount === 0 ? "✓ 0 比特冲突 · 校验通过" : `⚠️ ${diag.overlapCount} 处位重叠/越界`)}
+          </div>
+        </div>
+        <button class="btn" style="background:var(--blue-soft);color:var(--blue);padding:4px 10px;" id="btnJumpMatrix">查看位图</button>
+      </div>
+
+      <div class="stat-card">
+        <div style="min-width:0;">
+          <div class="stat-label">字节序与起始位转换引擎</div>
+          <div class="stat-val">Intel (@1) & Motorola (@0) 自适应</div>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;flex-shrink:0;">
+          <input type="checkbox" id="chkShowMsb" ${state.showBitCompare ? "checked" : ""}>
+          <span>显示DBC位</span>
+        </label>
+      </div>
+
+      <div class="stat-card">
+        <div style="min-width:0;">
+          <div class="stat-label">DBC 标识符规范化 & 审查提示</div>
+          <div class="stat-val" style="color:var(--amber);">${diag.idFixedCount} 项自动规范 · ${diag.notesCount} 项审查建议</div>
+        </div>
+        <button class="btn btn-amber" style="padding:4px 10px;" id="btnJumpLint">详情</button>
+      </div>
+
+      <div class="stat-card">
+        <div class="selects-card-grid">
+          <div style="min-width:0;">
+            <div class="stat-label" title="Excel 导出结构模式">Excel 导出结构模式</div>
+            <select class="ctrl-select" id="selExcelStyle" title="选择导出 Excel 时的行排布结构">
+              <option value="hierarchical" ${state.excelExportStyle === "hierarchical" ? "selected" : ""}>原表层级 (报文独占行)</option>
+              <option value="flat" ${state.excelExportStyle === "flat" ? "selected" : ""}>扁平矩阵 (每行含报文)</option>
+            </select>
+          </div>
+          <div style="min-width:0;">
+            <div class="stat-label" title="导入 DBC 时 @1 自动识别为 Intel；@0 (Motorola) 按此格式还原表格起始位">Motorola 起始位</div>
+            <select class="ctrl-select" id="selDbcTargetOrder" title="DBC 中 @1 信号自动识别为 Intel；@0 信号按所选 Motorola LSB / MSB 换算表格起始位">
+              <option value="Motorola LSB" ${state.dbcImportByteOrder === "Motorola LSB" ? "selected" : ""}>Motorola LSB</option>
+              <option value="Motorola MSB" ${state.dbcImportByteOrder === "Motorola MSB" ? "selected" : ""}>Motorola MSB</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("btnJumpMatrix").onclick = () => { state.activeTab = "matrix"; renderAll(); };
+    document.getElementById("btnJumpLint").onclick = () => { state.activeTab = "lint"; renderAll(); };
+    document.getElementById("chkShowMsb").onchange = (e) => { state.showBitCompare = e.target.checked; renderWorkspace(); };
+    document.getElementById("selExcelStyle").onchange = (e) => { state.excelExportStyle = e.target.value; };
+    document.getElementById("selDbcTargetOrder").onchange = (e) => {
+      const nextMoto = e.target.value;
+      state.dbcImportByteOrder = nextMoto;
+      const f = getActiveFile();
+      if (f && f.kind && f.kind.includes("dbc")) {
+        Object.keys(f.sheetsData || {}).forEach((sn) => {
+          f.sheetsData[sn] = convertMotorolaNotationOnMessages(f.sheetsData[sn], nextMoto);
+        });
+        if (!state.isDbcDirty) {
+          syncGeneratedDbcFromCurrent();
+        }
+        renderWorkspace();
+      }
+    };
+  }
+
+  function autoInputHtml(attrs, val, extraWrapCls = "") {
+    const strVal = String(val ?? "");
+    return `<span class="autosize-wrap ${extraWrapCls}" data-val="${escapeHtml(strVal || " ")}">` +
+      `<input ${attrs} value="${escapeHtml(strVal)}" oninput="this.parentNode.setAttribute('data-val', this.value || ' ')">` +
+      `</span>`;
+  }
+
+  function autoTextareaHtml(attrs, val) {
+    const strVal = String(val ?? "");
+    return `<span class="autosize-ta-wrap" data-val="${escapeHtml(strVal || " ")}">` +
+      `<textarea rows="1" ${attrs} oninput="this.parentNode.setAttribute('data-val', this.value || ' ')">${escapeHtml(strVal)}</textarea>` +
+      `</span>`;
+  }
+
+  function buildTablePanelHtml() {
+    const msgs = getCurrentMessages();
+    const q = state.searchQuery.trim().toLowerCase();
+    const filtered = !q ? msgs : msgs.map((m) => {
+      if (m.name.toLowerCase().includes(q) || m.canId.toLowerCase().includes(q)) return m;
+      const ms = (m.signals || []).filter((s) =>
+        s.name.toLowerCase().includes(q) ||
+        String(s.desc || "").toLowerCase().includes(q) ||
+        String(s.valDesc || "").toLowerCase().includes(q)
+      );
+      return ms.length > 0 ? Object.assign({}, m, { signals: ms }) : null;
+    }).filter(Boolean);
+
+    let bodyHtml = "";
+    if (msgs.length === 0) {
+      bodyHtml = `<div class="empty-box">
+        <div style="font-size:15px;font-weight:700;margin-bottom:4px;">当前工作区暂无协议文件</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">纯离线环境可直接拖拽多个 .xlsx / .csv / .dbc 到此处，或点击下方按钮加载内置示例</div>
+        <div style="display:inline-flex;flex-wrap:wrap;gap:8px;justify-content:center;">
+          <button class="btn btn-blue" id="btnEmptyUpload">导入本地文件</button>
+          <div class="dropdown-wrap">
+            <button class="btn btn-amber" id="btnEmptySample">导入示例 ▾</button>
+            <div class="dropdown-panel align-left" id="emptySampleMenu">${buildSampleMenuHtml()}</div>
+          </div>
+        </div>
+      </div>`;
+    } else {
+      bodyHtml = filtered.map((msg) => {
+        const isExp = state.expandedMsgs[msg.id] !== false;
+        const msgFmtSummary = syncMessageFormatSummary(msg);
+        const rowsHtml = (msg.signals || []).map((sig) => {
+          const sigFmt = getEffectiveSigFormat(sig, msg);
+          const bitInfo = getOccupiedBits(sig.startBit, sig.length, sigFmt);
+          const sanitized = sanitizeDbcIdentifier(sig.name);
+          const renamed = sanitized !== sig.name;
+          return `<tr>
+            <td>
+              ${autoInputHtml(`type="text" data-sig-edit="${msg.id}|${sig.id}|name"`, sig.name, "mono")}
+              ${renamed ? `<div class="rename-hint" title="生成DBC时自动规范化标识符">→ ${escapeHtml(sanitized)}</div>` : ""}
+            </td>
+            <td style="min-width:115px;">
+              ${autoTextareaHtml(`data-sig-edit="${msg.id}|${sig.id}|desc"`, sig.desc)}
+            </td>
+            <td class="center">
+              <select class="ctrl-select" style="width:auto;margin-top:0;padding:3px 5px;font-size:11.5px;" data-sig-fmt="${msg.id}|${sig.id}" title="信号级独立字节序格式">
+                <option value="Motorola LSB" ${sigFmt === "Motorola LSB" ? "selected" : ""}>Motorola LSB</option>
+                <option value="Motorola MSB" ${sigFmt === "Motorola MSB" ? "selected" : ""}>Motorola MSB</option>
+                <option value="Intel" ${sigFmt === "Intel" ? "selected" : ""}>Intel</option>
+              </select>
+            </td>
+            <td class="center"><span style="font-family:var(--font-mono);color:var(--text-muted);" data-byte-cell="${msg.id}|${sig.id}">${sig.startByte}</span></td>
+            <td class="center">${autoInputHtml(`type="number" min="0" max="511" data-sig-edit="${msg.id}|${sig.id}|startBit" style="text-align:center;"`, sig.startBit, "mono num bold")}</td>
+            ${state.showBitCompare ? `<td class="center"><span class="msb-pill" data-msb-cell="${msg.id}|${sig.id}" title="DBC语法: ${bitInfo.dbcStartBit}|${sig.length}@${bitInfo.dbcByteOrderFlag}+">${bitInfo.dbcStartBit}@${bitInfo.dbcByteOrderFlag}</span></td>` : ""}
+            <td class="center">${autoInputHtml(`type="number" min="1" max="64" data-sig-edit="${msg.id}|${sig.id}|length" style="text-align:center;"`, sig.length, "mono num")}</td>
+            <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|factor" style="text-align:center;"`, sig.factor, "mono num")}</td>
+            <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|offset" style="text-align:center;"`, sig.offset, "mono num")}</td>
+            <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|min" style="text-align:center;"`, sig.min, "mono num")}</td>
+            <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|max" style="text-align:center;"`, sig.max, "mono num")}</td>
+            <td class="center">${autoInputHtml(`type="text" data-sig-edit="${msg.id}|${sig.id}|unit" style="text-align:center;"`, sig.unit)}</td>
+            <td style="min-width:165px;">
+              ${autoTextareaHtml(`data-sig-edit="${msg.id}|${sig.id}|valDesc"`, sig.valDesc)}
+            </td>
+            <td class="center">
+              <button class="btn btn-rose-ghost" data-del-sig="${msg.id}|${sig.id}" title="删除信号">🗑</button>
+            </td>
+          </tr>`;
+        }).join("");
+
+        return `<div class="msg-card">
+          <div class="msg-card-header">
+            <div class="msg-fields-group">
+              <button class="btn btn-subtle" style="padding:2px 7px;" data-toggle-msg="${msg.id}">${isExp ? "▾" : "▸"}</button>
+              <span class="field-inline">报文名: ${autoInputHtml(`type="text" data-msg-edit="${msg.id}|name"`, msg.name, "mono bold")}</span>
+              <span class="field-inline">ID: ${autoInputHtml(`type="text" data-msg-edit="${msg.id}|canId" style="color:var(--blue);"`, msg.canId, "mono bold")}</span>
+              <span class="field-inline">格式:
+                <select class="ctrl-select" style="width:auto;margin-top:0;padding:3px 6px;" data-msg-edit="${msg.id}|format" title="统一设置该报文下全部信号的字节序格式（若包含混排信号则显示 Mixed）">
+                  ${msgFmtSummary === "Mixed" ? `<option value="Mixed" selected disabled>Mixed</option>` : ""}
+                  <option value="Motorola LSB" ${msgFmtSummary === "Motorola LSB" ? "selected" : ""}>Motorola LSB</option>
+                  <option value="Motorola MSB" ${msgFmtSummary === "Motorola MSB" ? "selected" : ""}>Motorola MSB</option>
+                  <option value="Intel" ${msgFmtSummary === "Intel" ? "selected" : ""}>Intel</option>
+                </select>
+              </span>
+              <span class="field-inline">周期(ms): ${autoInputHtml(`type="number" data-msg-edit="${msg.id}|cycleTime"`, msg.cycleTime, "mono num")}</span>
+              <span class="field-inline">DLC: ${autoInputHtml(`type="number" min="1" max="64" data-msg-edit="${msg.id}|dlc"`, msg.dlc, "mono num")}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;">
+              <button class="btn" style="background:var(--cyan-soft);color:var(--cyan);padding:3px 8px;font-size:11px;" data-view-matrix="${msg.id}">位图(${msg.signals.length})</button>
+              <button class="btn" style="background:var(--emerald-soft);color:var(--emerald);padding:3px 8px;font-size:11px;" data-add-sig="${msg.id}">+ 加信号</button>
+              <button class="btn btn-rose-ghost" data-del-msg="${msg.id}" title="删除该报文">🗑</button>
+            </div>
+          </div>
+          ${isExp ? `<div class="table-scroll">
+            <table class="sig-table">
+              <thead>
+                <tr>
+                  <th>信号名称</th>
+                  <th>信号描述</th>
+                  <th class="center">格式</th>
+                  <th class="center">字节</th>
+                  <th class="center">起始位</th>
+                  ${state.showBitCompare ? `<th class="center" style="color:var(--blue);">DBC位</th>` : ""}
+                  <th class="center">长度</th>
+                  <th class="center">精度</th>
+                  <th class="center">偏移</th>
+                  <th class="center">物理最小</th>
+                  <th class="center">物理最大</th>
+                  <th class="center">单位</th>
+                  <th>信号值描述 (自动提炼VAL_)</th>
+                  <th class="center">操作</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>` : ""}
+        </div>`;
+      }).join("");
+    }
+
+    return `<div class="panel-card">
+      <div class="panel-header">
+        <h2 class="panel-title">📊 协议矩阵在线编辑器（宽高自适应 · 修改实时同步 DBC）</h2>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+          <input type="text" class="search-input" id="inpSearch" placeholder="搜索报文/信号名/描述..." value="${escapeHtml(state.searchQuery)}">
+          <button class="btn btn-blue" id="btnAddMsg">+ 新增报文</button>
+        </div>
+      </div>
+      <div class="panel-body-scroll" id="tableScrollBody">${bodyHtml}</div>
+    </div>`;
+  }
+
+  function buildHexInspectorHtml() {
+    const lines = String(state.dbcEditorText || "").split(/\r?\n/).filter((l) => /[^\x00-\x7f]/.test(l)).slice(0, 6);
+    if (lines.length === 0) return `<div class="hex-inspector">当前 DBC 中暂无中文字符或特殊符号行。</div>`;
+    const items = lines.map((line) => {
+      const sample = line.trim().slice(0, 56);
+      const { bytes } = encodeTextBytes(sample, state.dbcExportEncoding, false);
+      const hex = Array.from(bytes.slice(0, 26)).map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+      return `<div style="margin-bottom:5px;padding-bottom:4px;border-bottom:1px solid #1e293b;">
+        <div style="color:#a7f3d0;">${escapeHtml(sample)}</div>
+        <div style="color:#38bdf8;">[${state.dbcExportEncoding} Hex]: ${hex}${bytes.length > 26 ? " ..." : ""}</div>
+      </div>`;
+    }).join("");
+    return `<div class="hex-inspector">${items}</div>`;
+  }
+
+  function buildDbcPanelHtml() {
+    const f = getActiveFile();
+    const { bytes, unmappedChars } = encodeTextBytes(state.dbcEditorText || "", state.dbcExportEncoding, true);
+    const redecodeBtns = (f && f.rawBuffer)
+      ? `<span style="display:inline-flex;align-items:center;gap:3px;">
+          <span>重解码:</span>
+          ${["AUTO", "GBK", "UTF-8"].map((m) => `<button class="btn ${state.dbcImportEncodingMode === m ? "btn-blue" : "btn-subtle"}" style="padding:1px 6px;font-size:10px;" data-redecode="${m}">${m}</button>`).join("")}
+        </span>`
+      : "";
+
+    return `<div class="panel-card">
+      <div class="panel-header">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 class="panel-title">💻 Vector DBC 实时源码 & 反向解析器</h2>
+          ${state.isDbcDirty ? `<span class="badge-pill" style="background:var(--amber-soft);color:var(--amber);border-color:var(--amber-border);">已手动编辑 · 待同步至表格</span>` : ""}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="btn ${state.isDbcDirty ? "btn-amber" : "btn-emerald"}" id="btnSyncDbcToTable">⇄ 解析 DBC 同步至表格</button>
+          <button class="btn btn-subtle" id="btnCopyDbc">复制源码</button>
+        </div>
+      </div>
+      <div class="dbc-subbar">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <span style="font-weight:700;color:var(--emerald);" id="dbcBytesBadge">输出: ${state.dbcExportEncoding} · ${bytes.length} Bytes · CRLF</span>
+          ${unmappedChars.length > 0 ? `<span style="color:var(--amber);">(${unmappedChars.length}个罕见符降级为?)</span>` : ""}
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${redecodeBtns}
+          <button class="btn btn-subtle" style="padding:2px 7px;font-size:10.5px;" id="btnToggleHex">${state.showHexInspector ? "收起Hex字节校验" : "展开中文Hex字节校验"}</button>
+        </div>
+      </div>
+      ${state.showHexInspector ? buildHexInspectorHtml() : ""}
+      <textarea class="dbc-textarea" id="taDbcEditor" spellcheck="false" placeholder="在此粘贴外部 Vector .dbc 源码并点击上方「解析 DBC 同步至表格」，或从左侧修改表格实时生成 DBC...">${escapeHtml(state.dbcEditorText)}</textarea>
+    </div>`;
+  }
+
+  function buildMatrixViewHtml() {
+    const msgs = getCurrentMessages();
+    const selMsg = msgs.find((m) => m.id === state.selectedMsgId) || msgs[0] || null;
+    if (!selMsg) {
+      return `<div class="panel-card" style="padding:36px;text-align:center;color:var(--text-muted);">当前没有可展示的报文，请先导入文件或示例。</div>`;
+    }
+
+    const bitMap = {};
+    (selMsg.signals || []).forEach((sig, idx) => {
+      const pal = PALETTE[idx % PALETTE.length];
+      const sigFmt = getEffectiveSigFormat(sig, selMsg);
+      const occ = getOccupiedBits(sig.startBit, sig.length, sigFmt);
+      occ.bits.forEach((b) => {
+        if (!bitMap[b]) bitMap[b] = [];
+        bitMap[b].push({ sig, pal, isLsb: b === occ.lsb, isMsb: b === occ.msb, occ });
+      });
+    });
+
+    const byteCount = Math.max(8, Number(selMsg.dlc) || 8);
+    let rowsHtml = "";
+    for (let byteIdx = 0; byteIdx < byteCount; byteIdx++) {
+      let tds = `<td style="font-family:var(--font-mono);font-weight:700;font-size:11.5px;white-space:nowrap;padding:4px 8px;">
+        Byte ${byteIdx}<div style="font-size:10px;font-weight:400;color:var(--text-muted);">${byteIdx * 8}~${byteIdx * 8 + 7}</div>
+      </td>`;
+      for (const bitInByte of [7, 6, 5, 4, 3, 2, 1, 0]) {
+        const gBit = byteIdx * 8 + bitInByte;
+        const owners = bitMap[gBit] || [];
+        const isConflict = owners.length > 1;
+        const primary = owners[0];
+        const isHov = state.hoveredSigId && owners.some((o) => o.sig.id === state.hoveredSigId);
+        const styleStr = primary && !isConflict
+          ? `background:${primary.pal.bg};border-color:${primary.pal.border};color:${state.darkMode ? primary.pal.darkText : primary.pal.text};`
+          : "";
+        tds += `<td>
+          <div class="bit-cell ${!primary ? "empty" : ""} ${isConflict ? "conflict" : ""} ${isHov ? "hovered" : ""}" style="${styleStr}" data-bit-sig="${primary ? primary.sig.id : ""}">
+            <div class="bit-top">
+              <span style="opacity:0.75;">#${gBit}</span>
+              <span>
+                ${isConflict ? `<span class="bit-tag" style="background:var(--rose);">冲突</span>` : ""}
+                ${!isConflict && primary && primary.isMsb ? `<span class="bit-tag" style="background:#2563eb;">MSB</span>` : ""}
+                ${!isConflict && primary && primary.isLsb ? `<span class="bit-tag" style="background:#059669;">LSB</span>` : ""}
+              </span>
+            </div>
+            <div class="bit-name" title="${primary ? escapeHtml(primary.sig.name + " (" + primary.sig.desc + ")") : ""}">
+              ${isConflict ? escapeHtml(owners.map((o) => o.sig.name).join("/")) : (primary ? escapeHtml(primary.sig.name) : `<span style="font-weight:400;font-size:10px;">空闲</span>`)}
+            </div>
+          </div>
+        </td>`;
+      }
+      rowsHtml += `<tr>${tds}</tr>`;
+    }
+
+    const legendHtml = (selMsg.signals || []).map((sig, idx) => {
+      const pal = PALETTE[idx % PALETTE.length];
+      const sigFmt = getEffectiveSigFormat(sig, selMsg);
+      const occ = getOccupiedBits(sig.startBit, sig.length, sigFmt);
+      const isHov = state.hoveredSigId === sig.id;
+      return `<div style="padding:8px 10px;border-radius:9px;border:1px solid ${isHov ? pal.border : "var(--border)"};background:${isHov ? pal.bg : "var(--bg-subtle)"};margin-bottom:7px;cursor:pointer;" data-legend-sig="${sig.id}">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+          <span style="display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-weight:700;font-size:12px;">
+            <span style="width:10px;height:10px;border-radius:50%;background:${pal.dot};display:inline-block;"></span>
+            ${escapeHtml(sanitizeDbcIdentifier(sig.name))}
+          </span>
+          <span style="font-size:11px;color:var(--text-muted);">${escapeHtml(sig.desc)}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11px;margin-top:4px;color:var(--text-muted);">
+          <span>[${escapeHtml(sigFmt)}] 位: <strong style="color:var(--emerald);">${sig.startBit}</strong> (B${Math.floor(sig.startBit / 8)})</span>
+          <span>→</span>
+          <span>DBC: <strong style="color:var(--blue);">${occ.dbcStartBit}|${sig.length}@${occ.dbcByteOrderFlag}+</strong></span>
+        </div>
+      </div>`;
+    }).join("");
+
+    return `<div class="matrix-layout">
+      <div class="panel-card" style="padding:14px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--border);margin-bottom:10px;">
+          <div>
+            <div style="font-size:14px;font-weight:700;">64-Bit CAN 报文位图排布矩阵 (8 Bytes × 8 Bits)</div>
+            <div style="font-size:11.5px;color:var(--text-muted);">直观核查 Motorola LSB / MSB 跨字节生长方向、DBC MSB 落点与位冲突</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            ${msgs.map((m) => `<button class="btn ${selMsg.id === m.id ? "btn-blue" : "btn-subtle"}" style="font-family:var(--font-mono);" data-sel-matrix-msg="${m.id}">${escapeHtml(m.name)} (${escapeHtml(m.canId)}) · ${m.signals.length}信号</button>`).join("")}
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th style="width:82px;text-align:left;">Byte \\ Bit</th>
+                ${[7, 6, 5, 4, 3, 2, 1, 0].map((b) => `<th>Bit ${b}${b === 7 ? `<div style="font-size:9.5px;color:var(--blue);">MSB侧</div>` : (b === 0 ? `<div style="font-size:9.5px;color:var(--emerald);">LSB侧</div>` : "")}</th>`).join("")}
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel-card" style="padding:14px;">
+        <div style="font-size:13.5px;font-weight:700;margin-bottom:10px;">✨ ${escapeHtml(selMsg.name)} 信号排布图例与位序对照</div>
+        <div style="max-height:620px;overflow-y:auto;">${legendHtml}</div>
+      </div>
+    </div>`;
+  }
+
+  function buildLintViewHtml() {
+    const diag = computeDiagnostics();
+    const f = getActiveFile();
+    return `<div class="panel-card" style="padding:16px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:12px;">
+        <div>
+          <div style="font-size:14.5px;font-weight:700;">🛡️ 协议工程规范审查与一键修正诊断报告（当前工作表：${escapeHtml(f ? f.activeSheetName : "未加载")}）</div>
+          <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">自动检查信号名空格规范化、64-Bit 位重叠冲突、起始字节对齐以及可疑物理单位</div>
+        </div>
+        <span class="badge-pill" style="${diag.overlapCount > 0 ? "background:var(--rose-soft);color:var(--rose);border-color:var(--rose-border);" : ""}">
+          ${diag.overlapCount === 0 ? "✓ 0 比特位冲突" : `✗ ${diag.overlapCount} 处位冲突`}
+        </span>
+      </div>
+      ${getCurrentMessages().length === 0
+        ? `<div style="padding:36px;text-align:center;color:var(--text-muted);">尚未加载协议数据，请先导入本地文件或点击上方「导入示例」进行审查。</div>`
+        : (diag.items.length === 0
+          ? `<div style="padding:36px;text-align:center;font-weight:700;color:var(--emerald);">✅ 当前文件所有信号完全符合 Vector DBC 语法与工程规范！</div>`
+        : diag.items.map((it, idx) => `<div class="lint-item ${it.level}">
+            <div>
+              <div style="font-weight:700;font-size:12.5px;">
+                [${escapeHtml(it.category)}]
+                <code style="font-family:var(--font-mono);padding:1px 6px;border-radius:4px;background:rgba(0,0,0,0.08);margin-left:6px;">${escapeHtml(it.msgName)} · ${escapeHtml(it.sigName)}</code>
+              </div>
+              <div style="font-size:12px;margin-top:3px;color:var(--text-2);">${escapeHtml(it.detail)}</div>
+            </div>
+            ${it.fixSigId ? `<button class="btn btn-amber" data-fix-unit="${it.fixMsgId}|${it.fixSigId}|${escapeHtml(it.fixOldUnit)}">一键清空单位</button>` : ""}
+          </div>`).join(""))}
+    </div>`;
+  }
+
+  function renderWorkspace() {
+    const box = document.getElementById("workspaceContainer");
+    const tab = state.activeTab;
+
+    if (tab === "split" || tab === "table" || tab === "dbc") {
+      const showTable = tab === "split" || tab === "table";
+      const showDbc = tab === "split" || tab === "dbc";
+      box.innerHTML = `<div class="workspace-grid ${tab === "split" ? "is-split" : ""}">
+        ${showTable ? buildTablePanelHtml() : ""}
+        ${showDbc ? buildDbcPanelHtml() : ""}
+      </div>`;
+      bindTableAndDbcEvents();
+    } else if (tab === "matrix") {
+      box.innerHTML = buildMatrixViewHtml();
+      bindMatrixEvents();
+    } else if (tab === "lint") {
+      box.innerHTML = buildLintViewHtml();
+      box.querySelectorAll("[data-fix-unit]").forEach((btn) => {
+        btn.onclick = () => {
+          const [mId, sId, oldU] = btn.getAttribute("data-fix-unit").split("|");
+          updateCurrentMessages((msgs) => msgs.map((m) => m.id === mId
+            ? Object.assign({}, m, { signals: m.signals.map((s) => s.id === sId ? Object.assign({}, s, { unit: "" }) : s) })
+            : m
+          ));
+          showToast("success", `已清空可疑物理单位 "${oldU}"`);
+          renderAll();
+        };
+      });
+    }
+  }
+
+  // 在不重绘左侧 DOM 的情况下实时刷新右侧 DBC 代码与位序角标，确保连续打字丝滑不丢焦点
+  function refreshDbcPreviewInPlace() {
+    syncGeneratedDbcFromCurrent();
+    const ta = document.getElementById("taDbcEditor");
+    if (ta) ta.value = state.dbcEditorText;
+    const badge = document.getElementById("dbcBytesBadge");
+    if (badge) {
+      const { bytes } = encodeTextBytes(state.dbcEditorText || "", state.dbcExportEncoding, true);
+      badge.textContent = `输出: ${state.dbcExportEncoding} · ${bytes.length} Bytes · CRLF`;
+    }
+    renderSummaryCards();
+  }
+
+  function bindTableAndDbcEvents() {
+    const inpSearch = document.getElementById("inpSearch");
+    if (inpSearch) {
+      inpSearch.oninput = (e) => {
+        state.searchQuery = e.target.value;
+        const pos = e.target.selectionStart;
+        renderWorkspace();
+        const nextInp = document.getElementById("inpSearch");
+        if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(pos, pos); }
+      };
+    }
+
+    const btnAddMsg = document.getElementById("btnAddMsg");
+    if (btnAddMsg) {
+      btnAddMsg.onclick = () => {
+        const cur = getCurrentMessages();
+        const newId = "msg_" + Date.now();
+        updateCurrentMessages((msgs) => [...msgs, {
+          id: newId, name: `NEW_MSG_${cur.length + 1}`, format: "Motorola LSB", canId: "0x300", cycleTime: 100, dlc: 8, txNode: "ECU", rxNode: "VCU",
+          signals: [{ id: "sig_" + Date.now(), name: "New_Signal_1", desc: "新建信号", startByte: 0, startBit: 0, length: 8, factor: 1, offset: 0, min: 0, max: 255, rawMin: "0x0", rawMax: "0xFF", initVal: "0x0", unit: "", valDesc: "", signed: false }]
+        }]);
+        state.expandedMsgs[newId] = true;
+        state.selectedMsgId = newId;
+        renderAll();
+      };
+    }
+
+    const btnEmptyUpload = document.getElementById("btnEmptyUpload");
+    if (btnEmptyUpload) btnEmptyUpload.onclick = () => document.getElementById("fileInput").click();
+
+    const btnEmptySample = document.getElementById("btnEmptySample");
+    const emptyMenu = document.getElementById("emptySampleMenu");
+    if (btnEmptySample && emptyMenu) {
+      btnEmptySample.onclick = (e) => { e.stopPropagation(); toggleDropdownSmart(btnEmptySample, emptyMenu); };
+      emptyMenu.querySelectorAll("[data-preset]").forEach((b) => {
+        b.onclick = () => handleLoadPreset(b.getAttribute("data-preset"));
+      });
+    }
+
+    // Message header edits
+    document.querySelectorAll("[data-msg-edit]").forEach((el) => {
+      const handler = () => {
+        const [mId, field] = el.getAttribute("data-msg-edit").split("|");
+        const val = (field === "cycleTime" || field === "dlc") ? Number(el.value) : el.value;
+        updateCurrentMessages((msgs) => msgs.map((m) => {
+          if (m.id !== mId) return m;
+          if (field === "format" && val !== "Mixed") {
+            const nextMsg = Object.assign({}, m, {
+              format: val,
+              signals: (m.signals || []).map((s) => convertSingleSignalFormat(s, m, val))
+            });
+            syncMessageFormatSummary(nextMsg);
+            return nextMsg;
+          }
+          return Object.assign({}, m, { [field]: val });
+        }));
+        if (field === "format") renderWorkspace();
+        else refreshDbcPreviewInPlace();
+      };
+      if (el.tagName === "SELECT") el.onchange = handler;
+      else el.addEventListener("input", handler);
+    });
+
+    // Per-signal format dropdown edits
+    document.querySelectorAll("[data-sig-fmt]").forEach((el) => {
+      el.onchange = () => {
+        const [mId, sId] = el.getAttribute("data-sig-fmt").split("|");
+        const nextFmt = el.value;
+        updateCurrentMessages((msgs) => msgs.map((m) => {
+          if (m.id !== mId) return m;
+          const nextMsg = Object.assign({}, m, {
+            signals: (m.signals || []).map((s) => s.id === sId ? convertSingleSignalFormat(s, m, nextFmt) : s)
+          });
+          syncMessageFormatSummary(nextMsg);
+          return nextMsg;
+        }));
+        renderWorkspace();
+      };
+    });
+
+    // Signal cell edits (live sync without losing input cursor)
+    document.querySelectorAll("[data-sig-edit]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const [mId, sId, field] = el.getAttribute("data-sig-edit").split("|");
+        let val = el.value;
+        if (field === "startBit" || field === "length") val = Number(el.value);
+        updateCurrentMessages((msgs) => msgs.map((m) => {
+          if (m.id !== mId) return m;
+          return Object.assign({}, m, {
+            signals: m.signals.map((s) => {
+              if (s.id !== sId) return s;
+              const nextSig = Object.assign({}, s, { [field]: field === "length" ? Math.max(1, val || 1) : val });
+              if (field === "startBit" && Number.isFinite(val) && val >= 0) {
+                nextSig.startByte = Math.floor(val / 8);
+              }
+              // Update byte & MSB badges inline
+              const byteSpan = document.querySelector(`[data-byte-cell="${mId}|${sId}"]`);
+              if (byteSpan) byteSpan.textContent = nextSig.startByte;
+              const msbSpan = document.querySelector(`[data-msb-cell="${mId}|${sId}"]`);
+              if (msbSpan) {
+                const occ = getOccupiedBits(nextSig.startBit, nextSig.length, getEffectiveSigFormat(nextSig, m));
+                msbSpan.textContent = `${occ.dbcStartBit}@${occ.dbcByteOrderFlag}`;
+              }
+              return nextSig;
+            })
+          });
+        }));
+        refreshDbcPreviewInPlace();
+      });
+    });
+
+    document.querySelectorAll("[data-toggle-msg]").forEach((b) => {
+      b.onclick = () => {
+        const id = b.getAttribute("data-toggle-msg");
+        state.expandedMsgs[id] = state.expandedMsgs[id] === false ? true : false;
+        renderWorkspace();
+      };
+    });
+
+    document.querySelectorAll("[data-view-matrix]").forEach((b) => {
+      b.onclick = () => {
+        state.selectedMsgId = b.getAttribute("data-view-matrix");
+        state.activeTab = "matrix";
+        renderAll();
+      };
+    });
+
+    document.querySelectorAll("[data-add-sig]").forEach((b) => {
+      b.onclick = () => {
+        const mId = b.getAttribute("data-add-sig");
+        updateCurrentMessages((msgs) => msgs.map((m) => {
+          if (m.id !== mId) return m;
+          const defFmt = (m.format && m.format !== "Mixed") ? m.format : "Motorola LSB";
+          const nextMsg = Object.assign({}, m, {
+            signals: [...m.signals, {
+              id: `sig_${Date.now()}_${m.signals.length}`, name: `Signal_${m.signals.length + 1}`, desc: "自定义信号",
+              format: defFmt, startByte: 0, startBit: 0, length: 1, factor: 1, offset: 0, min: 0, max: 1,
+              rawMin: "0x0", rawMax: "0x1", initVal: "0x0", unit: "", valDesc: "0:关闭\n1:开启", signed: false
+            }]
+          });
+          syncMessageFormatSummary(nextMsg);
+          return nextMsg;
+        }));
+        renderAll();
+      };
+    });
+
+    document.querySelectorAll("[data-del-msg]").forEach((b) => {
+      b.onclick = () => {
+        const mId = b.getAttribute("data-del-msg");
+        updateCurrentMessages((msgs) => msgs.filter((m) => m.id !== mId));
+        renderAll();
+      };
+    });
+
+    document.querySelectorAll("[data-del-sig]").forEach((b) => {
+      b.onclick = () => {
+        const [mId, sId] = b.getAttribute("data-del-sig").split("|");
+        updateCurrentMessages((msgs) => msgs.map((m) => m.id !== mId ? m : Object.assign({}, m, {
+          signals: m.signals.filter((s) => s.id !== sId)
+        })));
+        renderAll();
+      };
+    });
+
+    // DBC panel events
+    const taDbc = document.getElementById("taDbcEditor");
+    if (taDbc) {
+      taDbc.oninput = () => {
+        state.dbcEditorText = taDbc.value;
+        if (!state.isDbcDirty) {
+          state.isDbcDirty = true;
+          renderWorkspace();
+          const nextTa = document.getElementById("taDbcEditor");
+          if (nextTa) nextTa.focus();
+        }
+      };
+    }
+
+    const btnSync = document.getElementById("btnSyncDbcToTable");
+    if (btnSync) {
+      btnSync.onclick = () => {
+        const parsed = parseDbcToMessages(state.dbcEditorText, state.dbcImportByteOrder);
+        if (parsed.length === 0) {
+          showToast("error", "DBC 文本框中未识别到有效的 BO_ 报文，无法反向同步至表格");
+          return;
+        }
+        updateCurrentMessages(parsed);
+        showToast("success", `DBC 反向同步成功：已按信号自动识别 Intel / ${state.dbcImportByteOrder}，共更新 ${parsed.length} 条报文`);
+        renderAll();
+      };
+    }
+
+    const btnCopy = document.getElementById("btnCopyDbc");
+    if (btnCopy) {
+      btnCopy.onclick = () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(state.dbcEditorText);
+        btnCopy.textContent = "✓ 已复制";
+        setTimeout(() => { btnCopy.textContent = "复制源码"; }, 1800);
+      };
+    }
+
+    const btnToggleHex = document.getElementById("btnToggleHex");
+    if (btnToggleHex) {
+      btnToggleHex.onclick = () => { state.showHexInspector = !state.showHexInspector; renderWorkspace(); };
+    }
+
+    document.querySelectorAll("[data-redecode]").forEach((b) => {
+      b.onclick = () => handleRedecodeCurrent(b.getAttribute("data-redecode"));
+    });
+  }
+
+  function bindMatrixEvents() {
+    document.querySelectorAll("[data-sel-matrix-msg]").forEach((b) => {
+      b.onclick = () => { state.selectedMsgId = b.getAttribute("data-sel-matrix-msg"); renderWorkspace(); };
+    });
+    const highlightSig = (sigId) => {
+      state.hoveredSigId = sigId || null;
+      document.querySelectorAll("[data-bit-sig]").forEach((el) => {
+        el.classList.toggle("hovered", Boolean(sigId && el.getAttribute("data-bit-sig") === sigId));
+      });
+    };
+    document.querySelectorAll("[data-bit-sig]").forEach((el) => {
+      const id = el.getAttribute("data-bit-sig");
+      if (!id) return;
+      el.onmouseenter = () => highlightSig(id);
+      el.onmouseleave = () => highlightSig(null);
+    });
+    document.querySelectorAll("[data-legend-sig]").forEach((el) => {
+      const id = el.getAttribute("data-legend-sig");
+      el.onmouseenter = () => highlightSig(id);
+      el.onmouseleave = () => highlightSig(null);
+    });
+  }
+
+  function renderAll() {
+    document.documentElement.classList.toggle("dark", state.darkMode);
+    renderHeaderAndBars();
+    renderReport();
+    renderSummaryCards();
+    renderWorkspace();
+  }
+
+  /* ============================================================================
+   * 9. 顶栏全局事件绑定与启动初始化
+   * ========================================================================== */
+  document.getElementById("btnUpload").onclick = () => document.getElementById("fileInput").click();
+  document.getElementById("fileInput").onchange = (e) => {
+    if (e.target.files && e.target.files.length > 0) handleFilesUpload(e.target.files);
+    e.target.value = "";
+  };
+
+  document.getElementById("btnTopSample").onclick = (e) => {
+    e.stopPropagation();
+    toggleDropdownSmart(document.getElementById("btnTopSample"), document.getElementById("topSampleMenu"));
+  };
+
+  document.addEventListener("click", () => closeAllDropdowns());
+
+  document.getElementById("btnRoundTrip").onclick = () => runGbkRoundTripTest();
+
+  document.getElementById("selExportEncoding").onchange = (e) => {
+    state.dbcExportEncoding = e.target.value;
+    renderWorkspace();
+  };
+
+  document.getElementById("btnExportDbc").onclick = () => {
+    const f = getActiveFile();
+    const msgs = getCurrentMessages();
+    if (!f || msgs.length === 0) { showToast("error", "当前没有可导出的报文数据"); return; }
+    const { bytes, unmappedChars } = encodeTextBytes(state.dbcEditorText, state.dbcExportEncoding, true);
+    const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc)$/i, "");
+    const outName = `${cleanBase}_${f.activeSheetName || "Sheet1"}.dbc`;
+    downloadBinaryBytes(bytes, outName);
+    showToast("success", `已导出 ${state.dbcExportEncoding} 编码 DBC 文件：${outName} (${bytes.length} Bytes${unmappedChars.length ? "，罕见字已转?" : "，中文无乱码"})`);
+  };
+
+  document.getElementById("btnExportXlsx").onclick = async () => {
+    const f = getActiveFile();
+    const msgs = getCurrentMessages();
+    if (!f || msgs.length === 0) { showToast("error", "当前没有可导出的表格数据"); return; }
+    try {
+      const sheetsList = Object.keys(f.sheetsData).map((sName) => ({
+        name: sName,
+        rows: messagesToSheetRows(f.sheetsData[sName] || [], state.excelExportStyle)
+      }));
+      const xlsxBytes = await buildXlsxBytes(sheetsList);
+      const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc)$/i, "");
+      const outName = `${cleanBase}_导出协议表.xlsx`;
+      downloadBinaryBytes(xlsxBytes, outName);
+      showToast("success", `已纯离线生成并导出标准 Excel 文件：${outName}`);
+    } catch (err) {
+      showToast("error", `导出 Excel 失败：${err.message}`);
+    }
+  };
+
+  document.getElementById("btnExportCsv").onclick = () => {
+    const f = getActiveFile();
+    const msgs = getCurrentMessages();
+    if (!f || msgs.length === 0) { showToast("error", "当前没有可导出的表格数据"); return; }
+    const rows = messagesToSheetRows(msgs, state.excelExportStyle);
+    const csvStr = rowsToCsvString(rows);
+    let finalBytes;
+    if (state.dbcExportEncoding === "GBK") {
+      finalBytes = encodeTextBytes(csvStr, "GBK", true).bytes;
+    } else {
+      finalBytes = new TextEncoder().encode("\uFEFF" + csvStr);
+    }
+    const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc)$/i, "");
+    const outName = `${cleanBase}_${f.activeSheetName || "Sheet1"}.csv`;
+    downloadBinaryBytes(finalBytes, outName);
+    showToast("success", `已导出 ${state.dbcExportEncoding} 编码 CSV 表格：${outName}`);
+  };
+
+  document.getElementById("btnTheme").onclick = () => {
+    state.darkMode = !state.darkMode;
+    renderAll();
+  };
+
+  // Drag and drop anywhere
+  const dragOverlay = document.getElementById("dragOverlay");
+  window.addEventListener("dragover", (e) => { e.preventDefault(); dragOverlay.classList.add("active"); });
+  window.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget === null) dragOverlay.classList.remove("active");
+  });
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dragOverlay.classList.remove("active");
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleFilesUpload(e.dataTransfer.files);
+    }
+  });
+
+  // Boot!
+  initDefaultWorkspace();
+  renderAll();
+})();
+</script>
+</body>
+</html>
