@@ -2109,13 +2109,56 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
     return entries.length >= 2 ? entries : [];
   }
 
+  // Keep standard and extended frames distinct even below 0x800.
+  function frameIdentity(value) {
+    const text = String(value ?? "").trim();
+    const id = parseHexOrDec(text.replace(/x$/i, ""), 0);
+    return { id, dbcId: /x$/i.test(text) || id > 0x7ff ? ((id | 0x80000000) >>> 0) : id };
+  }
+
+  function normalizeDlc(value) {
+    const n = String(value ?? "").trim() === "" ? NaN : Number(value);
+    return Number.isInteger(n) && n >= 0 && n <= 64 ? n : 8;
+  }
+
+  function dbcNode(raw) {
+    return !raw || raw === "Vector__XXX" ? "Vector__XXX" : sanitizeDbcIdentifier(raw);
+  }
+
+  function dbcReceivers(raw) {
+    return String(raw ?? "").split(",").map((item) => item.trim()).filter(Boolean).map(dbcNode);
+  }
+
+  function dbcQuote(value) {
+    return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  }
+
+  function dbcUnquote(value) {
+    return value.replace(/\\(["\\])/g, "$1");
+  }
+
+  function parseStructuredCell(text, field, validate) {
+    if (!text) return undefined;
+    try {
+      const data = JSON.parse(text);
+      if (Array.isArray(data) && data.every(validate)) return data;
+    } catch (_) {}
+    throw new Error(field + "列不是有效的 JSON 数据");
+  }
+
+  const isStringPair = (pair) => Array.isArray(pair) && pair.length === 2 && pair.every((v) => typeof v === "string");
+  const isEnumPair = (pair) => isStringPair(pair) && /^[+-]?\d+$/.test(pair[0]) && !/[\r\n]/.test(pair[1]);
+  const muxMarker = /^(?:M|m\d+M?)$/;
+  const muxRanges = /^-?\d+\s*-\s*-?\d+(?:\s*,\s*-?\d+\s*-\s*-?\d+)*$/;
+
   function generateDbcFromMessages(messages, dbName) {
-    const nodesSet = new Set(["Vector__XXX"]);
+    const nodesSet = new Set();
     messages.forEach((m) => {
-      if (m.txNode) nodesSet.add(sanitizeDbcIdentifier(m.txNode));
-      if (m.rxNode) nodesSet.add(sanitizeDbcIdentifier(m.rxNode));
+      nodesSet.add(dbcNode(m.txNode));
+      for (const sig of m.signals || []) {
+        for (const rx of dbcReceivers(sig.rxNode ?? m.rxNode)) nodesSet.add(rx);
+      }
     });
-    if (nodesSet.size === 1) { nodesSet.add("AC"); nodesSet.add("PTC"); }
     const nodesList = Array.from(nodesSet).filter((n) => n !== "Vector__XXX");
 
     const lines = [
@@ -2138,15 +2181,13 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
     const baCycleLines = [];
     const baInitLines = [];
     const valLines = [];
+    const muxLines = [];
 
     messages.forEach((msg) => {
-      const rawId = parseHexOrDec(msg.canId, 0);
-      const isExt = rawId > 0x7ff;
-      const dbcId = isExt ? ((rawId | 0x80000000) >>> 0) : rawId;
+      const {id: rawId, dbcId} = frameIdentity(msg.canId);
       const msgName = sanitizeDbcIdentifier(msg.name || ("MSG_" + rawId.toString(16).toUpperCase()));
-      const dlc = Number(msg.dlc) || 8;
-      const txNode = msg.txNode ? sanitizeDbcIdentifier(msg.txNode) : (msgName.includes("_") ? sanitizeDbcIdentifier(msgName.split("_")[0]) : "Vector__XXX");
-      const defaultRx = msg.rxNode ? sanitizeDbcIdentifier(msg.rxNode) : "Vector__XXX";
+      const dlc = normalizeDlc(msg.dlc);
+      const txNode = dbcNode(msg.txNode);
 
       lines.push(`BO_ ${dbcId} ${msgName}: ${dlc} ${txNode}`);
       if (msg.cycleTime !== undefined && msg.cycleTime !== "" && Number(msg.cycleTime) > 0) {
@@ -2166,14 +2207,18 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
         const sigFmt = getEffectiveSigFormat(sig, msg);
         const bitInfo = getOccupiedBits(sig.startBit, sig.length, sigFmt);
         const signChar = sig.signed ? "-" : "+";
-        const factor = Number(sig.factor) || 1;
+        const factor = Number(sig.factor ?? 1);
         const offset = Number(sig.offset) || 0;
         const min = Number(sig.min ?? 0);
         const max = Number(sig.max ?? 0);
         const unit = String(sig.unit ?? "").replace(/"/g, "'");
-        const rxNode = sig.rxNode ? sanitizeDbcIdentifier(sig.rxNode) : defaultRx;
+        const rxNode = dbcReceivers(sig.rxNode ?? msg.rxNode).join(",") || "Vector__XXX";
+        const marker = sig.mux ? " " + sig.mux : "";
+        for (const [selector, ranges] of sig.muxRules || []) {
+          muxLines.push("SG_MUL_VAL_ " + dbcId + " " + sigName + " " + sanitizeDbcIdentifier(selector) + " " + ranges + ";");
+        }
 
-        lines.push(` SG_ ${sigName} : ${bitInfo.dbcStartBit}|${Number(sig.length) || 1}@${bitInfo.dbcByteOrderFlag}${signChar} (${factor},${offset}) [${min}|${max}] "${unit}" ${rxNode}`);
+        lines.push(` SG_ ${sigName}${marker} : ${bitInfo.dbcStartBit}|${Number(sig.length) || 1}@${bitInfo.dbcByteOrderFlag}${signChar} (${factor},${offset}) [${min}|${max}] "${unit}" ${rxNode}`);
 
         const descParts = [];
         if (sig.desc) descParts.push(String(sig.desc).trim());
@@ -2186,9 +2231,9 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
 
         baInitLines.push(`BA_ "GenSigStartValue" SG_ ${dbcId} ${sigName} ${parseHexOrDec(sig.initVal, 0)};`);
 
-        const enums = extractValTable(sig.valDesc);
+        const enums = sig.enumValues ?? extractValTable(sig.valDesc).map(({key, label}) => [String(key), label]);
         if (enums.length > 0) {
-          const pairs = enums.map((e) => `${e.key} "${e.label.replace(/"/g, "'")}"`).join(" ");
+          const pairs = enums.map(([key, label]) => key + ' "' + dbcQuote(label) + '"').join(" ");
           valLines.push(`VAL_ ${dbcId} ${sigName} ${pairs} ;`);
         }
       });
@@ -2208,6 +2253,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
     if (baCycleLines.length > 0) lines.push(...baCycleLines);
     if (baInitLines.length > 0) lines.push(...baInitLines);
     if (valLines.length > 0) lines.push("", ...valLines);
+    if (muxLines.length > 0) lines.push("", ...muxLines);
     return lines.join("\n");
   }
 
@@ -2218,7 +2264,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
     let currentMsg = null;
     const lines = String(dbcText || "").split(/\r?\n/);
     const boRegex = /^\s*BO_\s+(\d+)\s+([A-Za-z0-9_]+)\s*:\s*(\d+)\s+([A-Za-z0-9_]+)/;
-    const sgRegex = /^\s*SG_\s+([A-Za-z0-9_]+)(?:\s+[mM]\d+)?\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\[\s*([^|]+)\s*\|\s*([^\]]+)\s*\]\s*"([^"]*)"\s*(.*)$/;
+    const sgRegex = /^\s*SG_\s+([A-Za-z0-9_]+)(?:\s+(M|m\d+M?))?\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*\[\s*([^|]+)\s*\|\s*([^\]]+)\s*\]\s*"([^"]*)"\s*(.*)$/;
 
     lines.forEach((line) => {
       const boMatch = line.match(boRegex);
@@ -2231,10 +2277,10 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
           dbcId: rawDbcId,
           name: boMatch[2],
           format: motoFmt,
-          canId: "0x" + actualId.toString(16).toUpperCase(),
+          canId: "0x" + actualId.toString(16).toUpperCase() + (isExt ? "x" : ""),
           cycleTime: 0,
-          dlc: Number(boMatch[3]) || 8,
-          txNode: boMatch[4] === "Vector__XXX" ? "" : boMatch[4],
+          dlc: Number(boMatch[3]),
+          txNode: boMatch[4],
           rxNode: "",
           signals: []
         };
@@ -2245,17 +2291,14 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
 
       const sgMatch = line.match(sgRegex);
       if (sgMatch && currentMsg) {
-        const sigName = sgMatch[1];
-        const dbcStartBit = Number(sgMatch[2]);
-        const length = Number(sgMatch[3]);
-        const byteOrderFlag = sgMatch[4];
-        const signChar = sgMatch[5];
-        const factor = Number(sgMatch[6]);
-        const offset = Number(sgMatch[7]);
-        const min = Number(sgMatch[8]);
-        const max = Number(sgMatch[9]);
-        const unit = sgMatch[10] || "";
-        const rxNodeRaw = (sgMatch[11] || "").trim().split(/\s+/)[0] || "";
+        const [, sigName, mux = "", start, bits, byteOrderFlag, signChar, scale, bias, low, high, unit, rx] = sgMatch;
+        const dbcStartBit = Number(start);
+        const length = Number(bits);
+        const factor = Number(scale);
+        const offset = Number(bias);
+        const min = Number(low);
+        const max = Number(high);
+        const rxNodeRaw = dbcReceivers(rx).join(",") || "Vector__XXX";
 
         let sigFormat = motoFmt;
         let tableStartBit = dbcStartBit;
@@ -2283,7 +2326,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
           name: sigName, desc: "", format: sigFormat, startByte, startBit: tableStartBit, length,
           factor, offset, min, max,
           rawMin: "0x0", rawMax: "0x" + rawMaxNum.toString(16).toUpperCase(),
-          initVal: "0x0", unit, valDesc: "", signed: signChar === "-"
+          initVal: "0x0", unit, valDesc: "", signed: signChar === "-", mux, rxNode: rxNodeRaw, enumValues: []
         });
         syncMessageFormatSummary(currentMsg);
       }
@@ -2326,20 +2369,19 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
       }
     }
 
-    const valRegex = /VAL_\s+(\d+)\s+([A-Za-z0-9_]+)\s+((?:\d+\s+"[^"]*"\s*)+);/g;
-    let valMatch;
-    while ((valMatch = valRegex.exec(dbcText)) !== null) {
-      const msg = messagesMap.get(Number(valMatch[1]));
-      if (msg) {
-        const sig = msg.signals.find((s) => s.name === valMatch[2]);
-        if (sig && !sig.valDesc) {
-          const items = [];
-          const pairRegex = /(\d+)\s+"([^"]*)"/g;
-          let pm;
-          while ((pm = pairRegex.exec(valMatch[3])) !== null) items.push(`${pm[1]}:${pm[2]}`);
-          sig.valDesc = items.join("\n");
-        }
-      }
+    const valRegex = /^\s*VAL_\s+(\d+)\s+([A-Za-z0-9_]+)\s+((?:[+-]?\d+\s+"(?:\\.|[^"\\])*"\s*)+);/gm;
+    for (const [, id, name, pairs] of dbcText.matchAll(valRegex)) {
+      const sig = messagesMap.get(Number(id))?.signals.find((s) => s.name === name);
+      if (sig) sig.enumValues = Array.from(pairs.matchAll(/([+-]?\d+)\s+"((?:\\.|[^"\\])*)"/g),
+        ([, key, label]) => [key, dbcUnquote(label)]);
+    }
+
+    const muxRegex = /^\s*SG_MUL_VAL_\s+(\d+)\s+([A-Za-z0-9_]+)\s+([A-Za-z0-9_]+)\s+([^\r\n;]+)\s*;/gm;
+    for (const [, id, name, selector, rawRanges] of dbcText.matchAll(muxRegex)) {
+      const sig = messagesMap.get(Number(id))?.signals.find((s) => s.name === name);
+      const ranges = rawRanges.trim();
+      if (sig && muxRanges.test(ranges)) (sig.muxRules ??= []).push([selector, ranges]);
+      else throw new Error("无法保留复用范围 SG_MUL_VAL_: " + name);
     }
 
     return messagesList;
@@ -2364,7 +2406,13 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
     rawMax: ["总线最大值", "原始最大值", "rawmax", "busmax"],
     initVal: ["初始值", "默认值", "initialvalue", "initvalue", "init", "startvalue"],
     unit: ["单位", "unit"],
-    valDesc: ["信号值描述", "值描述", "枚举描述", "valuedescription", "valuetable", "values"]
+    valDesc: ["信号值描述", "值描述", "枚举描述", "valuedescription", "valuetable", "values"],
+    signed: ["符号类型", "signed", "signedness"],
+    mux: ["复用标记", "multiplex", "mux"],
+    txNode: ["发送节点", "transmitter", "txnode"],
+    rxNode: ["接收节点", "receivers", "rxnode"],
+    enumValues: ["dbc值表json", "dbcenumjson"],
+    muxRules: ["复用范围json", "muxrangesjson"]
   };
 
   function cleanHeaderCell(val) {
@@ -2382,12 +2430,12 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
       row.forEach((cell, cIdx) => {
         const cleaned = cleanHeaderCell(cell);
         if (!cleaned) return;
-        for (const [fieldKey, aliases] of Object.entries(HEADER_ALIASES)) {
-          if (tempMap[fieldKey] === undefined && aliases.some((a) => cleaned === a || cleaned.includes(a))) {
-            tempMap[fieldKey] = cIdx;
-            matchCount++;
-            break;
-          }
+        const fields = Object.entries(HEADER_ALIASES);
+        const match = fields.find(([, aliases]) => aliases.includes(cleaned))
+          ?? fields.find(([, aliases]) => aliases.some((a) => a.length >= 3 && cleaned.includes(a)));
+        if (match && tempMap[match[0]] === undefined) {
+          tempMap[match[0]] = cIdx;
+          matchCount++;
         }
       });
       if (matchCount >= 4 && (tempMap.msgName !== undefined || tempMap.sigName !== undefined)) {
@@ -2418,7 +2466,9 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
       const rowFmtRaw = getVal(row, "msgFormat");
 
       if (msgName || canId) {
-        const isSame = currentMsg && ((msgName && currentMsg.name === msgName) || (canId && currentMsg.canId.toLowerCase() === canId.toLowerCase()));
+        const isSame = currentMsg && sigName &&
+          (!msgName || currentMsg.name === msgName) &&
+          (!canId || frameIdentity(currentMsg.canId).dbcId === frameIdentity(canId).dbcId);
         if (!isSame) {
           currentMsg = {
             id: `msg_imp_${messages.length}_${r}`,
@@ -2426,8 +2476,8 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
             format: toCanonicalFormat(rowFmtRaw, "Motorola LSB"),
             canId: canId || "0x100",
             cycleTime: Number(getVal(row, "cycleTime")) || 0,
-            dlc: Number(getVal(row, "dlc")) || 8,
-            txNode: msgName ? msgName.split("_")[0] : "ECU",
+            dlc: normalizeDlc(getVal(row, "dlc")),
+            txNode: getVal(row, "txNode") || (msgName ? msgName.split("_")[0] : "ECU"),
             rxNode: "Vector__XXX",
             signals: []
           };
@@ -2451,6 +2501,17 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
           ? toCanonicalFormat(rowFmtRaw, currentMsg.format || "Motorola LSB")
           : (currentMsg.format && currentMsg.format !== "Mixed" ? currentMsg.format : "Motorola LSB");
 
+        const mux = getVal(row, "mux");
+        if (mux && !muxMarker.test(mux)) throw new Error("无效复用标记: " + mux);
+        const rawSign = getVal(row, "signed").toLowerCase();
+        const signed = ["-", "signed", "有符号", "true", "1"].includes(rawSign);
+        if (rawSign && !signed && !["+", "unsigned", "无符号", "false", "0"].includes(rawSign)) {
+          throw new Error("无效符号类型: " + rawSign);
+        }
+        const enumValues = parseStructuredCell(getVal(row, "enumValues"), "DBC 值表 JSON", isEnumPair);
+        const muxRules = parseStructuredCell(getVal(row, "muxRules"), "复用范围 JSON",
+          (pair) => isStringPair(pair) && /^[A-Za-z0-9_]+$/.test(pair[0]) && muxRanges.test(pair[1]));
+
         currentMsg.signals.push({
           id: `sig_imp_${currentMsg.signals.length}_${r}`,
           name: sigName,
@@ -2459,7 +2520,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
           startByte,
           startBit,
           length: Number(getVal(row, "sigLength")) || 1,
-          factor: Number(getVal(row, "factor")) || 1,
+          factor: getVal(row, "factor") === "" ? 1 : Number(getVal(row, "factor")),
           offset: Number(getVal(row, "offset")) || 0,
           min: Number(getVal(row, "min")) || 0,
           max: Number(getVal(row, "max")) || 0,
@@ -2468,7 +2529,8 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
           initVal: getVal(row, "initVal") || "0x0",
           unit: getVal(row, "unit"),
           valDesc: getVal(row, "valDesc"),
-          signed: false
+          signed, mux, enumValues, muxRules,
+          rxNode: getVal(row, "rxNode") || undefined
         });
       }
     }
@@ -2484,23 +2546,27 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
       "报文名称", "报文格式", "报文标识符", "报文周期时间", "报文长度",
       "信号名称", "信号描述", "起始字节", "起始位", "信号长度",
       "精度", "偏移量", "物理最小值", "物理最大值", "总线最小值",
-      "总线最大值", "初始值", "单位", "信号值描述"
+      "总线最大值", "初始值", "单位", "信号值描述",
+      "符号类型", "复用标记", "发送节点", "接收节点", "DBC值表JSON", "复用范围JSON"
     ];
     const rows = [headers];
+    const emptySignalCells = Array(16).fill("");
     messages.forEach((msg) => {
-      const msgSummaryFmt = syncMessageFormatSummary(msg);
-      const isMixed = msgSummaryFmt === "Mixed";
-      if (mode === "hierarchical") {
-        rows.push([msg.name, isMixed ? "Mixed" : msgSummaryFmt, msg.canId, msg.cycleTime, msg.dlc, "", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
-        (msg.signals || []).forEach((sig) => {
-          const sigFmt = getEffectiveSigFormat(sig, msg);
-          rows.push(["", isMixed ? sigFmt : "", "", "", "", sig.name, sig.desc, sig.startByte, sig.startBit, sig.length, sig.factor, sig.offset, sig.min, sig.max, sig.rawMin, sig.rawMax, sig.initVal, sig.unit, sig.valDesc]);
-        });
-      } else {
-        (msg.signals || []).forEach((sig) => {
-          const sigFmt = getEffectiveSigFormat(sig, msg);
-          rows.push([msg.name, sigFmt, msg.canId, msg.cycleTime, msg.dlc, sig.name, sig.desc, sig.startByte, sig.startBit, sig.length, sig.factor, sig.offset, sig.min, sig.max, sig.rawMin, sig.rawMax, sig.initVal, sig.unit, sig.valDesc]);
-        });
+      const summary = syncMessageFormatSummary(msg);
+      const hierarchical = mode === "hierarchical";
+      const signals = msg.signals || [];
+      const messageCells = (format) => [msg.name, format, msg.canId, msg.cycleTime, msg.dlc];
+      const tx = msg.txNode || "Vector__XXX";
+      if (hierarchical || signals.length === 0) rows.push([...messageCells(summary), ...emptySignalCells, tx, "", "", ""]);
+      for (const sig of signals) {
+        const format = getEffectiveSigFormat(sig, msg);
+        rows.push([
+          ...(hierarchical ? ["", summary === "Mixed" ? format : "", "", "", ""] : messageCells(format)),
+          sig.name, sig.desc, sig.startByte, sig.startBit, sig.length, sig.factor, sig.offset, sig.min, sig.max,
+          sig.rawMin, sig.rawMax, sig.initVal, sig.unit, sig.valDesc, sig.signed ? "Signed" : "Unsigned", sig.mux || "",
+          hierarchical ? "" : tx, sig.rxNode ?? msg.rxNode ?? "Vector__XXX",
+          sig.enumValues ? JSON.stringify(sig.enumValues) : "", sig.muxRules ? JSON.stringify(sig.muxRules) : ""
+        ]);
       }
     });
     return rows;
@@ -2656,7 +2722,9 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
 
     msgs.forEach((msg) => {
       const bitOwners = new Map();
-      const maxBits = (Number(msg.dlc) || 8) * 8;
+      const maxBits = normalizeDlc(msg.dlc) * 8;
+      const simpleMux = msg.signals.filter((s) => s.mux === "M").length === 1 &&
+        !msg.signals.some((s) => s.muxRules?.length || /^m\d+M$/.test(s.mux || ""));
 
       (msg.signals || []).forEach((sig) => {
         const sanitized = sanitizeDbcIdentifier(sig.name);
@@ -2679,7 +2747,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
             });
           } else {
             if (!bitOwners.has(b)) bitOwners.set(b, []);
-            bitOwners.get(b).push(sig.name);
+            bitOwners.get(b).push(sig);
           }
         });
 
@@ -2706,11 +2774,15 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
       });
 
       bitOwners.forEach((owners, bitIdx) => {
-        if (owners.length > 1) {
+        const simultaneous = owners.filter((a, i) => owners.some((b, j) => i !== j &&
+          !(simpleMux && /^m\d+$/.test(a.mux || "") && /^m\d+$/.test(b.mux || "") &&
+            BigInt(a.mux.slice(1)) !== BigInt(b.mux.slice(1)))));
+        if (simultaneous.length > 1) {
+          const names = simultaneous.map((s) => s.name);
           overlapCount++;
           items.push({
-            level: "error", category: "Bit 位重叠冲突", msgName: msg.name, sigName: owners.join(" ⇄ "),
-            detail: `Byte ${Math.floor(bitIdx / 8)} Bit ${bitIdx} 被多个信号同时占用：${owners.join(", ")}！`
+            level: "error", category: "Bit 位重叠冲突", msgName: msg.name, sigName: names.join(" ⇄ "),
+            detail: `Byte ${Math.floor(bitIdx / 8)} Bit ${bitIdx} 被多个信号同时占用：${names.join(", ")}！`
           });
         }
       });
@@ -2904,7 +2976,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
     msgs.forEach((origMsg, mIdx) => {
       const rtMsg = rtMsgs[mIdx];
       if (!rtMsg) { total++; checks.push({ pass: false, scope: origMsg.name, detail: "反向解析缺失报文" }); return; }
-      const idOk = parseHexOrDec(origMsg.canId) === parseHexOrDec(rtMsg.canId);
+      const idOk = frameIdentity(origMsg.canId).dbcId === frameIdentity(rtMsg.canId);
       const dlcOk = Number(origMsg.dlc) === Number(rtMsg.dlc);
       const cycOk = Number(origMsg.cycleTime || 0) === Number(rtMsg.cycleTime || 0);
       total += 3;
@@ -3348,6 +3420,8 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
             <td>
               ${autoInputHtml(`type="text" data-sig-edit="${msg.id}|${sig.id}|name"`, sig.name, "mono")}
               ${renamed ? `<div class="rename-hint" title="生成DBC时自动规范化标识符">→ ${escapeHtml(sanitized)}</div>` : ""}
+              ${sig.mux ? `<span class="msb-pill" title="DBC 复用标记">${escapeHtml(sig.mux)}</span>` : ""}
+              <label class="rename-hint"><input type="checkbox" data-sig-signed="${msg.id}|${sig.id}" ${sig.signed ? "checked" : ""}> 有符号</label>
             </td>
             <td style="min-width:115px;">
               ${autoTextareaHtml(`data-sig-edit="${msg.id}|${sig.id}|desc"`, sig.desc)}
@@ -3361,7 +3435,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
             </td>
             <td class="center"><span style="font-family:var(--font-mono);color:var(--text-muted);" data-byte-cell="${msg.id}|${sig.id}">${sig.startByte}</span></td>
             <td class="center">${autoInputHtml(`type="number" min="0" max="511" data-sig-edit="${msg.id}|${sig.id}|startBit" style="text-align:center;"`, sig.startBit, "mono num bold")}</td>
-            ${state.showBitCompare ? `<td class="center"><span class="msb-pill" data-msb-cell="${msg.id}|${sig.id}" title="DBC语法: ${bitInfo.dbcStartBit}|${sig.length}@${bitInfo.dbcByteOrderFlag}+">${bitInfo.dbcStartBit}@${bitInfo.dbcByteOrderFlag}</span></td>` : ""}
+            ${state.showBitCompare ? `<td class="center"><span class="msb-pill" data-msb-cell="${msg.id}|${sig.id}" title="DBC语法: ${bitInfo.dbcStartBit}|${sig.length}@${bitInfo.dbcByteOrderFlag}${sig.signed ? "-" : "+"}">${bitInfo.dbcStartBit}@${bitInfo.dbcByteOrderFlag}</span></td>` : ""}
             <td class="center">${autoInputHtml(`type="number" min="1" max="64" data-sig-edit="${msg.id}|${sig.id}|length" style="text-align:center;"`, sig.length, "mono num")}</td>
             <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|factor" style="text-align:center;"`, sig.factor, "mono num")}</td>
             <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|offset" style="text-align:center;"`, sig.offset, "mono num")}</td>
@@ -3370,6 +3444,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
             <td class="center">${autoInputHtml(`type="text" data-sig-edit="${msg.id}|${sig.id}|unit" style="text-align:center;"`, sig.unit)}</td>
             <td style="min-width:165px;">
               ${autoTextareaHtml(`data-sig-edit="${msg.id}|${sig.id}|valDesc"`, sig.valDesc)}
+              ${sig.enumValues?.length ? `<details><summary>DBC 枚举值</summary>${autoTextareaHtml(`data-enum-edit="${msg.id}|${sig.id}" aria-label="DBC 枚举值 JSON"`, JSON.stringify(sig.enumValues))}</details>` : ""}
             </td>
             <td class="center">
               <button class="btn btn-rose-ghost" data-del-sig="${msg.id}|${sig.id}" title="删除信号">🗑</button>
@@ -3392,7 +3467,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
                 </select>
               </span>
               <span class="field-inline">周期(ms): ${autoInputHtml(`type="number" data-msg-edit="${msg.id}|cycleTime"`, msg.cycleTime, "mono num")}</span>
-              <span class="field-inline">DLC: ${autoInputHtml(`type="number" min="1" max="64" data-msg-edit="${msg.id}|dlc"`, msg.dlc, "mono num")}</span>
+              <span class="field-inline">DLC: ${autoInputHtml(`type="number" min="0" max="64" data-msg-edit="${msg.id}|dlc"`, msg.dlc, "mono num")}</span>
             </div>
             <div style="display:flex;align-items:center;gap:5px;">
               <button class="btn" style="background:var(--cyan-soft);color:var(--cyan);padding:3px 8px;font-size:11px;" data-view-matrix="${msg.id}">位图(${msg.signals.length})</button>
@@ -3744,6 +3819,27 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
           return nextMsg;
         }));
         renderWorkspace();
+      };
+    });
+
+    document.querySelectorAll("[data-sig-signed], [data-enum-edit]").forEach((el) => {
+      el.onchange = () => {
+        const signedField = el.hasAttribute("data-sig-signed");
+        const [msgId, sigId] = (signedField ? el.dataset.sigSigned : el.dataset.enumEdit).split("|");
+        let update;
+        try {
+          update = signedField ? { signed: el.checked } :
+            { enumValues: parseStructuredCell(el.value.trim(), "DBC 值表 JSON", isEnumPair) ?? [] };
+        } catch (err) {
+          showToast("error", err.message + "，保留原值");
+          const sig = getCurrentMessages().find((m) => m.id === msgId)?.signals.find((s) => s.id === sigId);
+          el.value = JSON.stringify(sig?.enumValues ?? []);
+          return;
+        }
+        updateCurrentMessages((msgs) => msgs.map((m) => m.id !== msgId ? m : {
+          ...m, signals: m.signals.map((s) => s.id === sigId ? { ...s, ...update } : s)
+        }));
+        refreshDbcPreviewInPlace();
       };
     });
 

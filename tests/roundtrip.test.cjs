@@ -1,0 +1,96 @@
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
+function section(start, end) {
+  const i = html.indexOf('  function ' + start + '(');
+  const j = html.indexOf(end, i);
+  assert.ok(i >= 0 && j > i);
+  return html.slice(i, j);
+}
+
+const api = runInNewContext(
+  section('parseCsvTo2D', '  function createPresetSheets(') +
+  section('normalizeByteOrder', '   * 5. 全局状态管理').split('\n  /*')[0] +
+  section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
+  '(function () { let msgs; return { parseDbcToMessages, parseRowsToMessages, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
+);
+
+const standardFixture = String.raw`BU_: TX ECU_A ECU_B
+BO_ 291 Standard: 6 TX
+ SG_ Temperature : 0|8@1- (0.5,-10) [-74|53.5] "degC" ECU_A,ECU_B
+ SG_ BigEndian : 15|12@0- (1,0) [-2048|2047] "" ECU_B
+ SG_ Unassigned : 24|1@1+ (1,0) [0|1] "" Vector__XXX
+BO_ 2147483939 Extended: 8 TX
+ SG_ Selector M : 0|4@1+ (1,0) [0|15] "" ECU_A
+ SG_ Branch1 m1 : 8|8@1+ (1,0) [0|255] "" ECU_A
+ SG_ Branch2 m2 : 8|8@1+ (1,0) [0|255] "" ECU_B
+BO_ 801 Empty: 0 Vector__XXX
+VAL_ 291 Temperature -1 "Mode1, \"quoted\" \\ path";
+VAL_ 2147483939 Branch1 1 "State1" 2 "State2";`;
+
+function verify(output) {
+  assert.match(output, /^BO_ 291 Standard: 6 TX$/m);
+  assert.match(output, /^BO_ 2147483939 Extended: 8 TX$/m);
+  assert.match(output, /^BO_ 801 Empty: 0 Vector__XXX$/m);
+  assert.match(output, /Temperature : 0\|8@1- \(0\.5,-10\) \[-74\|53\.5\] "degC" ECU_A,ECU_B$/m);
+  assert.match(output, /BigEndian : 15\|12@0- .* ECU_B$/m);
+  assert.match(output, /Unassigned : 24\|1@1\+ .* Vector__XXX$/m);
+  assert.match(output, /SG_ Selector M : 0\|4@1\+/);
+  assert.match(output, /SG_ Branch1 m1 : 8\|8@1\+/);
+  assert.match(output, /SG_ Branch2 m2 : 8\|8@1\+/);
+  assert.match(output, /VAL_ 291 Temperature -1 "Mode1, \\"quoted\\" \\\\ path" ;/);
+  assert.match(output, /VAL_ 2147483939 Branch1 1 "State1" 2 "State2" ;/);
+}
+
+for (const format of ['Motorola LSB', 'Motorola MSB']) {
+  test('direct DBC regeneration, ' + format, () => {
+    verify(api.generateDbcFromMessages(api.parseDbcToMessages(standardFixture, format), 'test'));
+  });
+  for (const layout of ['hierarchical', 'flat']) {
+    test('DBC → CSV → DBC: ' + format + ', ' + layout, () => {
+      const rows = api.messagesToSheetRows(api.parseDbcToMessages(standardFixture, format), layout);
+      assert.ok(rows.every((row) => row.length === rows[0].length));
+      const imported = api.parseRowsToMessages(api.parseCsvTo2D(api.rowsToCsvString(rows)));
+      verify(api.generateDbcFromMessages(imported, 'test'));
+      assert.equal(api.lint(imported).overlapCount, 0);
+      imported[1].signals.at(-1).mux = 'm1';
+      assert.equal(api.lint(imported).overlapCount, 8);
+    });
+  }
+}
+
+test('extended multiplex definitions and ranges survive table round trip', () => {
+  const fixture = '\nBO_ 1 Multiplex: 8 TX\n SG_ Top M : 0|8@1+ (1,0) [0|255] "" RX\n SG_ Sub m1M : 8|8@1+ (1,0) [0|255] "" RX\n SG_ Branch m2 : 16|8@1+ (1,0) [0|255] "" RX\nSG_MUL_VAL_ 1 Sub Top 1-1;\nSG_MUL_VAL_ 1 Branch Sub 2-5, 7-9;\n';
+  const msgs = api.parseRowsToMessages(api.messagesToSheetRows(api.parseDbcToMessages(fixture), 'hierarchical'));
+  const output = api.generateDbcFromMessages(msgs, 'test');
+  assert.match(output, /SG_ Sub m1M :/);
+  assert.match(output, /SG_MUL_VAL_ 1 Sub Top 1-1;/);
+  assert.match(output, /SG_MUL_VAL_ 1 Branch Sub 2-5, 7-9;/);
+});
+
+test('legacy flat table, exact English headers, and repeated names with different IDs', () => {
+  const rows = [
+    ['Message', 'Message ID', 'Signal', 'Length', 'Byte Order', 'Scale Factor', 'Start Bit', 'DLC'],
+    ['A', '291', 'Status', '8', 'Intel', '0.5', '0', '6'],
+    ['A', '0x123', 'Counter', '8', 'Intel', '', '8', '6'],
+    ['A', '0x123x', 'State', '8', 'Intel', '', '0', '6']
+  ];
+  const msgs = api.parseRowsToMessages(rows);
+  assert.equal(msgs.length, 2);
+  assert.equal(msgs[0].signals.length, 2);
+  assert.equal(msgs[0].signals[0].factor, 0.5);
+  assert.match(api.generateDbcFromMessages(msgs, 'test'), /BO_ 2147483939 A: 6/);
+});
+
+test('bad sign and mux data fail instead of being silently omitted', () => {
+  const rows = api.messagesToSheetRows(api.parseDbcToMessages(standardFixture), 'flat');
+  rows[1][19] = 'unknown';
+  assert.throws(() => api.parseRowsToMessages(rows), /无效符号类型/);
+  rows[1][19] = 'Signed';
+  rows[1][20] = 'M7';
+  assert.throws(() => api.parseRowsToMessages(rows), /无效复用标记/);
+});
