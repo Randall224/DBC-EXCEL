@@ -14,9 +14,10 @@ function section(start, end) {
 
 const api = runInNewContext(
   section('parseCsvTo2D', '  function createPresetSheets(') +
+  section('createPresetSheets', '   * 4. CAN 位序算法').split('\n  /*')[0] +
   section('normalizeByteOrder', '   * 5. 全局状态管理').split('\n  /*')[0] +
   section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
-  '(function () { let msgs; return { parseDbcToMessages, parseRowsToMessages, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
+  '(function () { let msgs; return { createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
 );
 
 const standardFixture = String.raw`BU_: TX ECU_A ECU_B
@@ -93,4 +94,25 @@ test('bad sign and mux data fail instead of being silently omitted', () => {
   rows[1][19] = 'Signed';
   rows[1][20] = 'M7';
   assert.throws(() => api.parseRowsToMessages(rows), /无效复用标记/);
+});
+
+test('public demos use invented nodes and preserve frame semantics', () => {
+  const dbc = api.parseDbcToMessages(api.sampleDbc);
+  assert.equal(dbc.length, 3);
+  const regenerated = api.generateDbcFromMessages(
+    api.parseRowsToMessages(api.messagesToSheetRows(dbc, 'hierarchical')), 'sample');
+  assert.match(regenerated, /^BO_ 18 DemoPattern: 2 DemoConsole$/m);
+  assert.match(regenerated, /^BO_ 2147483666 DemoFeedback: 2 DemoExhibit$/m);
+  assert.match(regenerated, /^BO_ 33 DemoHeartbeat: 0 DemoConsole$/m);
+  assert.match(regenerated, /DemoTempo m2 : 8\|8@1\+ \(0\.5,0\)/);
+  assert.match(regenerated, /DemoDelta : 7\|8@0-/);
+
+  const sheets = api.createPresetSheets();
+  assert.deepEqual(Object.keys(sheets), ['虚构图案', '虚构灯牌', '虚构计数']);
+  for (const messages of [...Object.values(sheets), dbc]) assert.equal(api.lint(messages).overlapCount, 0);
+  for (const sample of [...Object.values(sheets).flat(), ...dbc]) {
+    assert.match(sample.name, /^Demo/);
+    assert.match(sample.txNode, /^Demo/);
+    for (const signal of sample.signals) assert.match(signal.name, /^Demo/);
+  }
 });

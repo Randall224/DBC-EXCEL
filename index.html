@@ -1760,151 +1760,65 @@
   /* ============================================================================
    * 3. 内置示例数据与可扩展 SAMPLE_PRESETS 配置清单 (要求 1)
    * ========================================================================== */
+  // Public demos must be invented from scratch. Never copy actual network definitions,
+  // identifiers, spreadsheet names, or field values even if names are anonymized.
+  const SAMPLE_EXCEL_NAME = "synthetic-exhibit-demo.xlsx";
+  const SAMPLE_DBC_NAME = "synthetic-exhibit-demo.dbc";
+
   function createPresetSheets() {
-    const makeAC268 = (includeTemp) => {
-      const signals = [
-        {
-          id: "sig_ac_1", name: "PTC power ratio", desc: "PTC目标功率比例",
-          startByte: 4, startBit: 32, length: 8, factor: 1, offset: 0, min: 0, max: 100,
-          rawMin: "0x0", rawMax: "0x64", initVal: "0x0", unit: "%",
-          valDesc: "0%-4% 关机\n%5-100%按照\n百分比输出功率", signed: false
-        }
-      ];
-      if (includeTemp) {
-        signals.push({
-          id: "sig_ac_2", name: "Temperature setting", desc: "目标温度值设定",
-          startByte: 5, startBit: 40, length: 8, factor: 1, offset: 0, min: 1, max: 85,
-          rawMin: "0x0", rawMax: "0x55", initVal: "0x0", unit: "℃",
-          valDesc: "目标温度=N\n，超过85度 ，按85度", signed: false
-        });
-      }
-      signals.push({
-        id: "sig_ac_3", name: "PTC_Request_En", desc: "加热使能",
-        startByte: 6, startBit: 48, length: 1, factor: 1, offset: 0, min: 0, max: 1,
-        rawMin: "0x0", rawMax: "0x1", initVal: "0x0", unit: "",
-        valDesc: "0:停止加热\n1:启动加热", signed: false
-      });
-      return { id: "msg_ac_268", name: "AC_268", format: "Motorola LSB", canId: "0x268", cycleTime: 400, dlc: 8, txNode: "AC", rxNode: "PTC", signals };
-    };
-
-    const makePTC270 = (variant) => {
-      const is24KW = variant === "24KW";
-      const isAir = variant === "风暖";
-      return {
-        id: "msg_ptc_270", name: "PTC_270", format: "Motorola LSB", canId: "0x270", cycleTime: 400, dlc: 8, txNode: "PTC", rxNode: "AC",
-        signals: [
-          { id: "sig_ptc_1", name: "Ptc_Power", desc: "PTC实际功率", startByte: 0, startBit: 0, length: 8, factor: is24KW ? 400 : 100, offset: 0, min: 0, max: is24KW ? 102000 : 25500, rawMin: "0x0", rawMax: "0xff", initVal: "0", unit: "W", valDesc: is24KW ? "PTC功率=N*400" : "PTC功率=N*100", signed: false },
-          isAir
-            ? { id: "sig_ptc_2", name: "Ptc_Temp", desc: "PTC芯体温度", startByte: 1, startBit: 8, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至150摄氏度", signed: false }
-            : { id: "sig_ptc_2", name: "Ptc_OutWater", desc: "出水温度", startByte: 1, startBit: 8, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至150摄氏度", signed: false },
-          isAir
-            ? { id: "sig_ptc_3", name: "Ptc_IGBTTemp", desc: "IGBT温度", startByte: 2, startBit: 16, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至 150摄氏度", signed: false }
-            : { id: "sig_ptc_3", name: "Ptc_InWater", desc: "PTC温度", startByte: 2, startBit: 16, length: 8, factor: 1, offset: -40, min: -40, max: 150, rawMin: "0x0", rawMax: "0xA5", initVal: "0x0", unit: "℃", valDesc: "－40至 150摄氏度", signed: false },
-          { id: "sig_ptc_4", name: "Run_Status", desc: "PTC控制器运行状态", startByte: 3, startBit: 24, length: 2, factor: 1, offset: 0, min: 0, max: 3, rawMin: "0x0", rawMax: "0x3", initVal: "0x0", unit: "", valDesc: "0x0:关闭\n0x1:运行\n0x3:故障", signed: false },
-          { id: "sig_ptc_5", name: "Err_IgbtFault", desc: "IGBT短路", startByte: 4, startBit: 32, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：3", signed: false },
-          { id: "sig_ptc_6", name: "Err_HvHigh", desc: "高压过高", startByte: 4, startBit: 33, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
-          { id: "sig_ptc_7", name: "Err_HvLow", desc: "高压过低", startByte: 4, startBit: 34, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
-          { id: "sig_ptc_8", name: "Err_NtcErr", desc: "NTC故障", startByte: 4, startBit: 35, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
-          isAir
-            ? { id: "sig_ptc_9", name: "Err_PTC_NTC", desc: "芯体温度过高", startByte: 4, startBit: 36, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false }
-            : { id: "sig_ptc_9", name: "Err_OutLetOver", desc: "进出水温度过高", startByte: 4, startBit: 36, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
-          isAir
-            ? { id: "sig_ptc_10", name: "Err_IGBT_NTC", desc: "IGBT温度过高", startByte: 4, startBit: 37, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false }
-            : { id: "sig_ptc_10", name: "Err_OutNoLiquid", desc: "干烧", startByte: 4, startBit: 37, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
-          { id: "sig_ptc_11", name: "Err_OverCurr", desc: "高压过流", startByte: 4, startBit: 38, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：2", signed: false },
-          { id: "sig_ptc_12", name: "Err_LostComm", desc: "通讯丢失", startByte: 4, startBit: 39, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
-          { id: "sig_ptc_13", name: "Err_LvLow", desc: "低压过低", startByte: 5, startBit: 42, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
-          { id: "sig_ptc_14", name: "Err_LvHigh", desc: "低压过高", startByte: 5, startBit: 43, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
-          { id: "sig_ptc_15", name: "Err_DrvFault", desc: "驱动故障", startByte: 5, startBit: 44, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
-          { id: "sig_ptc_16", name: "Err_DrvVolFault", desc: "驱动低压异常", startByte: 5, startBit: 45, length: 1, factor: 1, offset: 0, min: 0, max: 1, rawMin: "0x0", rawMax: "0x1", initVal: "0", unit: "", valDesc: "0:正常 1:故障\n等级：1", signed: false },
-          { id: "sig_ptc_17", name: "Error_Level", desc: "故障等级", startByte: 5, startBit: 40, length: 2, factor: 1, offset: 0, min: 0, max: 3, rawMin: "0x0", rawMax: "0x3", initVal: "0", unit: "W", valDesc: "=0 正常\n=1 轻微故障\n=2 一般故障\n=3 严重故障", signed: false },
-          { id: "sig_ptc_18", name: "PTC _running _current", desc: "PTC运行电流", startByte: 6, startBit: 48, length: 8, factor: is24KW ? 0.4 : 0.2, offset: 0, min: 0, max: is24KW ? 102 : 51, rawMin: "0x0", rawMax: "0xFF", initVal: "0x0", unit: "A", valDesc: is24KW ? "电流=N*0.4A" : "电流=N*0.2A", signed: false },
-          { id: "sig_ptc_19", name: "PTCHV_Voltage", desc: "高压电压", startByte: 7, startBit: 56, length: 8, factor: 4, offset: 0, min: 0, max: 800, rawMin: "0x0", rawMax: "0xC8", initVal: "0x0", unit: "V", valDesc: "电压=N*4V", signed: false }
-        ]
-      };
-    };
-
+    const signal = (name, startBit, length, factor = 1, min = 0, max = (2 ** length - 1) * factor, signed = false) => ({
+      id: name, name, desc: "虚构展品教学信号", startByte: Math.floor(startBit / 8), startBit,
+      length, factor, offset: 0, min, max, rawMin: "", rawMax: "", initVal: "", unit: "", valDesc: "", signed
+    });
+    const message = (name, format, canId, dlc, signals) => ({
+      id: name, name, format, canId, cycleTime: 75, dlc, txNode: "DemoConsole", rxNode: "DemoExhibit", signals
+    });
     return {
-      "水暖": [makeAC268(true), makePTC270("水暖")],
-      "风暖": [makeAC268(false), makePTC270("风暖")],
-      "24KW": [makeAC268(true), makePTC270("24KW")]
+      "虚构图案": [message("DemoPattern", "Intel", "0x12", 2, [
+        signal("DemoHue", 0, 4), signal("DemoRepeat", 4, 4), signal("DemoTempo", 8, 8, 0.5)
+      ])],
+      "虚构灯牌": [message("DemoPanel", "Motorola LSB", "0x26", 2, [
+        signal("DemoRow", 0, 8), signal("DemoColumn", 8, 8)
+      ])],
+      "虚构计数": [message("DemoCount", "Intel", "0x41x", 2, [
+        signal("DemoDelta", 0, 8, 1, -128, 127, true), signal("DemoStep", 8, 8)
+      ])]
     };
   }
 
-  const SAMPLE_DBC_TEXT = `VERSION ""
+  const SAMPLE_DBC_TEXT = `VERSION "Invented exhibit demo"
 
 NS_ :
-\tNS_DESC_
-\tCM_
-\tBA_DEF_
-\tBA_
-\tVAL_
-\tCAT_DEF_
-\tCAT_
-\tFILTER
-\tBA_DEF_DEF_
-\tEV_DATA_
-\tENVVAR_DATA_
-\tSGTYPE_
-\tSGTYPE_VAL_
-\tBA_DEF_SGTYPE_
-\tBA_SGTYPE_
-\tSIG_TYPE_REF_
-\tVAL_TABLE_
-\tSIG_GROUP_
-\tSIG_VALTYPE_
-\tSIGTYPE_VALTYPE_
-\tBO_TX_BU_
-\tBA_DEF_REL_
-\tBA_REL_
-\tBA_DEF_DEF_REL_
-\tBU_SG_REL_
-\tBU_EV_REL_
-\tBU_BO_REL_
-\tSG_MUL_VAL_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
 
 BS_:
 
-BU_: VCU PTC AC_Panel
+BU_: DemoConsole DemoExhibit
 
-BO_ 2565820752 VTBS_RTU_CM1: 8 VCU
- SG_ ClimateMode : 0|4@1+ (1,0) [0|15] "" AC_Panel
- SG_ ReqFreshAir : 8|8@1+ (0.4,0) [0|102] "%" AC_Panel
+BO_ 18 DemoPattern: 2 DemoConsole
+ SG_ DemoSelection M : 0|4@1+ (1,0) [0|15] "" DemoExhibit
+ SG_ DemoHue m1 : 8|8@1+ (1,0) [0|255] "" DemoExhibit
+ SG_ DemoTempo m2 : 8|8@1+ (0.5,0) [0|127.5] "" DemoExhibit
 
-BO_ 2566848849 VTBS_RTU_ST1: 8 AC_Panel
- SG_ PowerStatus : 0|2@1+ (1,0) [0|3] "" VCU
- SG_ TempSetpoint : 8|8@1+ (1,-40) [-40|215] "degC" VCU
- SG_ CoolingHeatingPower : 40|16@1+ (2,0) [0|131070] "W" VCU
+BO_ 2147483666 DemoFeedback: 2 DemoExhibit
+ SG_ DemoDelta : 7|8@0- (1,0) [-128|127] "" DemoConsole
 
-BO_ 624 PTC_Status: 8 PTC
- SG_ PTC_Enable : 7|1@0+ (1,0) [0|1] "" VCU
- SG_ PTC_OutWaterTemp : 15|8@0+ (1,-40) [-40|215] "℃" VCU
- SG_ PTC_Power : 23|16@0+ (10,0) [0|65535] "W" VCU
+BO_ 33 DemoHeartbeat: 0 DemoConsole
 
-CM_ SG_ 2565820752 ClimateMode "空调工作模式";
-CM_ SG_ 2565820752 ReqFreshAir "新风比例请求";
-CM_ SG_ 2566848849 PowerStatus "电源状态";
-CM_ SG_ 2566848849 TempSetpoint "目标设定温度";
-CM_ SG_ 2566848849 CoolingHeatingPower "制冷制热功率";
-CM_ SG_ 624 PTC_Enable "PTC使能状态";
-CM_ SG_ 624 PTC_OutWaterTemp "PTC出水温度";
-CM_ SG_ 624 PTC_Power "PTC实时功率";
+CM_ BO_ 18 "完全虚构的展品灯光演示，非实车协议";
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
+BA_ "GenMsgCycleTime" BO_ 18 75;
+VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
 
-BA_ "GenMsgCycleTime" BO_ 2565820752 100;
-BA_ "GenMsgCycleTime" BO_ 2566848849 100;
-BA_ "GenMsgCycleTime" BO_ 624 50;
-BA_ "GenSigStartValue" SG_ 624 PTC_OutWaterTemp 40;
-
-VAL_ 2565820752 ClimateMode 0 "Off" 1 "Auto" 2 "Cooling" 3 "Heating";
-VAL_ 2566848849 PowerStatus 0 "Init" 1 "Normal" 2 "Warning" 3 "Fault";
-VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
-
-  // 可扩展预设配置位：后续添加新模板只需在此数组追加对象即可自动渲染在「导入示例 ▾」下拉菜单中
+  // New public presets should follow the synthetic-data rule above.
   const SAMPLE_PRESETS = [
     {
       key: "sample_excel",
       label: "示例表格",
-      desc: "can标准协议2025-01-01-v1.1.xlsx（水暖/风暖/24KW）",
+      desc: SAMPLE_EXCEL_NAME + "（完全虚构，多工作表）",
       badgeBg: "var(--amber-soft)",
       badgeColor: "var(--amber)",
       type: "excel"
@@ -1912,7 +1826,7 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
     {
       key: "sample_dbc",
       label: "示例DBC",
-      desc: "示例协议_Sample.dbc（VCU/PTC/AC 多节点报文）",
+      desc: SAMPLE_DBC_NAME + "（完全虚构，含标准帧、扩展帧和复用）",
       badgeBg: "var(--cyan-soft)",
       badgeColor: "var(--cyan)",
       type: "dbc"
@@ -2820,21 +2734,21 @@ VAL_ 624 PTC_Enable 0 "Disable" 1 "Enable";`;
       const presets = createPresetSheets();
       pushLoadedFile({
         id: `sample_excel_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: "can标准协议2025-01-01-v1.1.xlsx",
+        name: SAMPLE_EXCEL_NAME,
         kind: "sample-excel",
         sheetsData: presets,
-        ignoredSheets: ["XXXXXXXXX"],
-        activeSheetName: "水暖",
+        ignoredSheets: [],
+        activeSheetName: Object.keys(presets)[0],
         detectedEncoding: "内置示例表格",
         rawBuffer: null,
         rawExt: ""
       });
-      showToast("success", "已加载示例表格《can标准协议2025-01-01-v1.1.xlsx》（水暖 / 风暖 / 24KW）");
+      showToast("success", `已加载完全虚构的示例表格：${SAMPLE_EXCEL_NAME}`);
     } else if (presetKey === "sample_dbc") {
       const parsed = parseDbcToMessages(SAMPLE_DBC_TEXT, state.dbcImportByteOrder);
       pushLoadedFile({
         id: `sample_dbc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: "示例协议_Sample.dbc",
+        name: SAMPLE_DBC_NAME,
         kind: "sample-dbc",
         sheetsData: { "示例DBC": parsed },
         ignoredSheets: [],
