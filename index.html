@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>汽车电子 CAN 协议 DBC ⇄ 表格双向转换工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2714%27%20fill%3D%27%230f172a%27%2F%3E%3Cpath%20d%3D%27M14%2024h32l-8-8%27%20stroke%3D%27%2322d3ee%27%20stroke-width%3D%275%27%20fill%3D%27none%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3Cpath%20d%3D%27M50%2040H18l8%208%27%20stroke%3D%27%23fb923c%27%20stroke-width%3D%275%27%20fill%3D%27none%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E">
 <style>
   :root {
     --bg: #f8fafc;
@@ -2466,10 +2467,10 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     { key: "enumValues", label: "DBC值表JSON", aliases: ["dbc值表json", "dbcenumjson"], excludes: [] },
     { key: "muxRules",   label: "复用范围JSON", aliases: ["复用范围json", "muxrangesjson"], excludes: [] },
     { key: "canId",      label: "报文标识符(ID)", aliases: ["报文标识符", "消息标识符", "报文id", "消息id", "canid", "messageid", "msgid", "messageidhex", "msgidhex", "frameid", "标识符"], excludes: ["spn", "pgn"] },
-    { key: "msgName",    label: "报文名称", aliases: ["报文名称", "消息名称", "messagename", "msgname"], excludes: ["id", "sendtype", "cycletime", "length", "desc", "描述", "注释"] },
+    { key: "msgName",    label: "报文名称", aliases: ["报文名称", "消息名称", "messagename", "msgname", "message"], excludes: ["id", "sendtype", "cycletime", "length", "desc", "描述", "注释"] },
     { key: "msgDesc",    label: "报文注释/描述", aliases: ["报文描述", "报文注释", "消息描述", "报文说明", "messagedescription", "msgdesc", "messagecomment"], excludes: [] },
-    { key: "sigName",    label: "信号名称", aliases: ["信号名称", "signalname", "signame"], excludes: ["description", "value", "min", "max", "length"] },
-    { key: "sigLength",  label: "信号长度(Bit)", aliases: ["信号长度", "数据长度bit", "长度bit", "size长度bits", "size长度", "sizebits", "datasize数据长度", "位长", "signallength", "bitlength", "datalengthbits"], excludes: [] },
+    { key: "sigName",    label: "信号名称", aliases: ["信号名称", "signalname", "signame", "signal"], excludes: ["description", "value", "min", "max", "length"] },
+    { key: "sigLength",  label: "信号长度(Bit)", aliases: ["信号长度", "数据长度bit", "长度bit", "size长度bits", "size长度", "sizebits", "datasize数据长度", "位长", "signallength", "bitlength", "datalengthbits", "length"], excludes: [] },
     { key: "startBit",   label: "起始位/信号位置", aliases: ["起始位", "信号位置", "位位置", "startbit", "bitposition", "bitpos", "bitposition信号位置"], excludes: ["length", "size", "byteorder"] },
     { key: "startByte",  label: "起始字节", aliases: ["起始字节", "startbyte", "bytepos"], excludes: ["order", "length"] },
     { key: "msgFormat",  label: "字节序/排列格式", aliases: ["报文格式", "信号格式", "排列格式", "字节序", "byteorder", "byteorder排列格式", "endian", "format"], excludes: [] },

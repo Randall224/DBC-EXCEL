@@ -13,11 +13,12 @@ function section(start, end) {
 }
 
 const api = runInNewContext(
+  section('indexToColLetters', '  function xmlEscape(') +
   section('parseCsvTo2D', '  function createPresetSheets(') +
   section('createPresetSheets', '   * 4. CAN 位序算法').split('\n  /*')[0] +
   section('normalizeByteOrder', '   * 5. 全局状态管理').split('\n  /*')[0] +
   section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
-  '(function () { let msgs; return { createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
+  '(function () { let msgs; return { createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
 );
 
 const standardFixture = String.raw`BU_: TX ECU_A ECU_B
@@ -89,10 +90,12 @@ test('legacy flat table, exact English headers, and repeated names with differen
 
 test('bad sign and mux data fail instead of being silently omitted', () => {
   const rows = api.messagesToSheetRows(api.parseDbcToMessages(standardFixture), 'flat');
-  rows[1][19] = 'unknown';
+  const signCol = rows[0].indexOf('符号类型');
+  const muxCol = rows[0].indexOf('复用标记');
+  rows[1][signCol] = 'unknown';
   assert.throws(() => api.parseRowsToMessages(rows), /无效符号类型/);
-  rows[1][19] = 'Signed';
-  rows[1][20] = 'M7';
+  rows[1][signCol] = 'Signed';
+  rows[1][muxCol] = 'M7';
   assert.throws(() => api.parseRowsToMessages(rows), /无效复用标记/);
 });
 
