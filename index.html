@@ -2425,7 +2425,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (pairs.length > 0) {
           const enumName = symMakeUniqueId(sig.name, usedEnumNamesLower, 32, "VtSig");
           sigEnumMap.set(sig, enumName);
-          enumLines.push(`Enum=${enumName}(${pairs.join(", ")})`);
+          enumLines.push(`enum ${enumName}(${pairs.join(", ")})`);
         }
       });
     });
