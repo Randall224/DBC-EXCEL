@@ -16,7 +16,7 @@ const api = runInNewContext(
   section('indexToColLetters', '  function xmlEscape(') +
   section('parseCsvTo2D', '  function createPresetSheets(') +
   section('createPresetSheets', '   * 4. CAN 位序算法').split('\n  /*')[0] +
-  section('normalizeByteOrder', '   * 5. 全局状态管理').split('\n  /*')[0] +
+  section('normalizeByteOrder', '   * 5. 全局状态管理').replace(/\n  \/\*[^/]*$/, '') +
   section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
   '(function () { let msgs; return { createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
 );
@@ -85,13 +85,15 @@ test('legacy flat table, exact English headers, and repeated names with differen
   assert.equal(msgs.length, 2);
   assert.equal(msgs[0].signals.length, 2);
   assert.equal(msgs[0].signals[0].factor, 0.5);
-  assert.match(api.generateDbcFromMessages(msgs, 'test'), /BO_ 2147483939 A: 6/);
+  // DBC 报文名必须唯一：同名不同 ID 的第二条报文自动改名为 A_2（归一化去重，非数据丢失）
+  assert.equal(msgs[1].name, 'A_2');
+  assert.match(api.generateDbcFromMessages(msgs, 'test'), /BO_ 2147483939 A_2: 6/);
 });
 
 test('bad sign and mux data fail instead of being silently omitted', () => {
   const rows = api.messagesToSheetRows(api.parseDbcToMessages(standardFixture), 'flat');
-  const signCol = rows[0].indexOf('符号类型');
-  const muxCol = rows[0].indexOf('复用标记');
+  const signCol = rows[0].findIndex((h) => String(h).includes('数据类型') || String(h).includes('符号类型'));
+  const muxCol = rows[0].findIndex((h) => String(h).includes('复用标记'));
   rows[1][signCol] = 'unknown';
   assert.throws(() => api.parseRowsToMessages(rows), /无效符号类型/);
   rows[1][signCol] = 'Signed';

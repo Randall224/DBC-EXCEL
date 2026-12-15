@@ -2692,7 +2692,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (pairs.length > 0) {
           const enumName = symMakeUniqueId(sig.name, usedEnumNamesLower, 32, "VtSig", "VtEnum");
           sigEnumMap.set(sig, enumName);
-          enumLines.push(`Enum=${enumName}(${pairs.join(", ")})`);
+          enumLines.push(`enum ${enumName}(${pairs.join(", ")})`);
         }
       });
     });
@@ -3657,7 +3657,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         const rawRx = getVal(row, "rxNode");
         if (rawRx) rxs.push(...dbcReceivers(rawRx));
       }
-      return { tx, rx: rxs.filter((n) => n && n !== "Vector__XXX").join(",") };
+      // 显式填写的 Vector__XXX 表示"无接收节点"，必须原样保留，不能过滤后回退继承报文级接收节点
+      const realRxs = rxs.filter((n) => n && n !== "Vector__XXX");
+      return { tx, rx: realRxs.length > 0 ? realRxs.join(",") : (rxs.includes("Vector__XXX") ? "Vector__XXX" : "") };
     };
 
     const messages = [];
@@ -3844,7 +3846,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         const mux = getVal(row, "mux");
         if (mux && !muxMarker.test(mux)) throw new Error("无效复用标记: " + mux);
         const rawSign = getVal(row, "signed").toLowerCase();
-        const signed = ["-", "signed", "有符号", "true", "1", "int", "s8", "s16", "s32"].some((k) => rawSign === k || (k.length >= 3 && rawSign.includes(k) && !rawSign.includes("unsigned")));
+        const unsigned = ["+", "unsigned", "无符号", "false", "0", "uint", "u8", "u16", "u32"].some((k) => rawSign === k || (k.length >= 3 && rawSign.includes(k)));
+        const signed = !unsigned && ["-", "signed", "有符号", "true", "1", "int", "s8", "s16", "s32"].some((k) => rawSign === k || (k.length >= 3 && rawSign.includes(k)));
+        if (rawSign && !signed && !unsigned) throw new Error("无效符号类型: " + rawSign);
         const enumValues = parseStructuredCell(getVal(row, "enumValues"), "DBC 值表 JSON", isEnumPair);
         const muxRules = parseStructuredCell(getVal(row, "muxRules"), "复用范围 JSON",
           (pair) => isStringPair(pair) && /^[A-Za-z0-9_]+$/.test(pair[0]) && muxRanges.test(pair[1]));
