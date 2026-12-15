@@ -121,3 +121,15 @@ test('public demos use invented nodes and preserve frame semantics', () => {
     for (const signal of sample.signals) assert.match(signal.name, /^Demo/);
   }
 });
+
+test('value-table text with negative, single, or semicolon-separated entries survives DBC export', () => {
+  const msgs = api.parseDbcToMessages(standardFixture, 'Motorola LSB');
+  const sig = msgs[0].signals[0];
+  sig.enumValues = undefined;
+  sig.valDesc = '-1:Fault\n0:Normal\n1:On';
+  assert.match(api.generateDbcFromMessages(msgs, 'test'), /VAL_ 291 Temperature -1 "Fault" 0 "Normal" 1 "On" ;/);
+  sig.valDesc = '1:On';
+  assert.match(api.generateDbcFromMessages(msgs, 'test'), /VAL_ 291 Temperature 1 "On" ;/);
+  sig.valDesc = '0:Off;1:On';
+  assert.match(api.generateDbcFromMessages(msgs, 'test'), /VAL_ 291 Temperature 0 "Off" 1 "On" ;/);
+});

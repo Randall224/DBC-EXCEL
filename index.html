@@ -2416,7 +2416,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const text = String(valDesc);
     const entries = [];
     const seenKeys = new Set();
-    const regex = /(?:^|[\s,;，；\n])=?\s*(0x[0-9a-fA-F]+|\d+)(?![%\d.~-])\s*(?:[:：]\s*|\s+)([^\n\r0-9=:：]+?)(?=(?:\s+=?\s*(?:0x[0-9a-fA-F]+|\d+)\s*[:：])|(?:\s+[^\s0-9]+[:：])|[\n\r]|$)/g;
+    const regex = /(?:^|[\s,;，；\n])=?\s*(-?\d+|0x[0-9a-fA-F]+)(?![%\d.~-])\s*(?:[:：]\s*|\s+)([^\n\r0-9=:：]+?)(?=(?:\s*[;；,，]?\s*=?\s*(?:-?\d+|0x[0-9a-fA-F]+)\s*[:：])|(?:\s+[^\s0-9]+[:：])|[\n\r;；]|$)/g;
     let match;
     while ((match = regex.exec(text)) !== null) {
       let label = match[2].trim().replace(/[;；,，。]+$/, "").trim();
@@ -2427,7 +2427,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         entries.push({ key: numKey, label });
       }
     }
-    return entries.length >= 2 ? entries : [];
+    return entries.length >= 2 || (entries.length === 1 && /-?\d+\s*[:：]/.test(text)) ? entries : [];
   }
 
   function packStructuredSignalComment(sig) {
