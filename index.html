@@ -1249,6 +1249,31 @@
     font-weight: 600;
     color: var(--text-2);
   }
+  .norm-tag.warn {
+    background: var(--amber-soft);
+    border-color: var(--amber-border);
+    color: var(--amber);
+  }
+  .schema-src-badge {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 9.5px;
+    font-weight: 700;
+    margin-left: 4px;
+  }
+  .sig-valtype-sel {
+    margin-top: 3px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-2);
+    cursor: pointer;
+    max-width: 110px;
+  }
   .code-fmt-switch {
     display: inline-flex;
     background: var(--bg-card);
@@ -1726,6 +1751,12 @@
     return col - 1;
   }
 
+  function parseCellRefCoords(ref) {
+    const m = /^([A-Za-z]+)(\d+)$/.exec(String(ref || "").trim());
+    if (!m) return null;
+    return { c: colLettersToIndex(m[1]), r: parseInt(m[2], 10) - 1 };
+  }
+
   function indexToColLetters(idx) {
     let n = idx + 1;
     let s = "";
@@ -1886,7 +1917,20 @@
           strikeRows.add(rowIdx);
         }
       }
-      sheetsResult.push({ name, isHiddenSheet, rows: rows2D, strikeRows, strikeCells });
+      const merges = [];
+      const mergeNodes = wsDoc.getElementsByTagName("mergeCell");
+      for (let mIdx = 0; mIdx < mergeNodes.length; mIdx++) {
+        const mRef = mergeNodes[mIdx].getAttribute("ref") || "";
+        const parts = mRef.split(":");
+        if (parts.length === 2) {
+          const p1 = parseCellRefCoords(parts[0]);
+          const p2 = parseCellRefCoords(parts[1]);
+          if (p1 && p2 && p1.r >= 0 && p1.c >= 0 && p2.r >= p1.r && p2.c >= p1.c) {
+            merges.push({ r1: p1.r, c1: p1.c, r2: p2.r, c2: p2.c, ref: mRef });
+          }
+        }
+      }
+      sheetsResult.push({ name, isHiddenSheet, rows: rows2D, strikeRows, strikeCells, merges });
     }
     return sheetsResult;
   }
@@ -1941,7 +1985,7 @@
           `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="C2:C${maxValRow}"><formula1>&quot;Standard,Extended&quot;</formula1></dataValidation>` +
           `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="E2:E${maxValRow}"><formula1>&quot;Cycle,Event,IfActive,CE,CA&quot;</formula1></dataValidation>` +
           `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="L2:L${maxValRow}"><formula1>&quot;Intel,Motorola LSB,Motorola MSB&quot;</formula1></dataValidation>` +
-          `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="P2:P${maxValRow}"><formula1>&quot;Unsigned,Signed&quot;</formula1></dataValidation>` +
+          `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="P2:P${maxValRow}"><formula1>&quot;Unsigned,Signed,IEEE Float,IEEE Double&quot;</formula1></dataValidation>` +
           `</dataValidations>`
         : "";
 
@@ -2076,19 +2120,21 @@
   function createPresetSheets() {
     const signal = (name, startBit, length, factor = 1, min = 0, max = (2 ** length - 1) * factor, signed = false) => ({
       id: name, name, desc: "虚构展品教学信号", startByte: Math.floor(startBit / 8), startBit,
-      length, factor, offset: 0, min, max, rawMin: "", rawMax: "", initVal: "", unit: "", valDesc: "", signed
+      length, factor, offset: 0, min, max, rawMin: "0x0", rawMax: maxUnsignedHexForBits(length), initVal: "0x0",
+      invalidVal: "", comment: "", unit: "", valDesc: "", signed, valueType: signed ? "Signed" : "Unsigned"
     });
-    const message = (name, format, canId, dlc, signals) => ({
-      id: name, name, format, canId, cycleTime: 75, dlc, txNode: "DemoConsole", rxNode: "DemoExhibit", signals
+    const message = (name, format, canId, frameType, dlc, signals) => ({
+      id: name, name, msgType: "Normal", frameType, sendType: "Cycle", msgDesc: "虚构展品示例报文",
+      format, canId, cycleTime: 75, dlc, txNode: "DemoConsole", rxNode: "DemoExhibit", signals
     });
     return {
-      "虚构图案": [message("DemoPattern", "Intel", "0x12", 2, [
+      "虚构图案": [message("DemoPattern", "Intel", "0x12", "Standard", 2, [
         signal("DemoHue", 0, 4), signal("DemoRepeat", 4, 4), signal("DemoTempo", 8, 8, 0.5)
       ])],
-      "虚构灯牌": [message("DemoPanel", "Motorola LSB", "0x26", 2, [
+      "虚构灯牌": [message("DemoPanel", "Motorola LSB", "0x26", "Standard", 2, [
         signal("DemoRow", 0, 8), signal("DemoColumn", 8, 8)
       ])],
-      "虚构计数": [message("DemoCount", "Intel", "0x41x", 2, [
+      "虚构计数": [message("DemoCount", "Intel", "0x41", "Extended", 2, [
         signal("DemoDelta", 0, 8, 1, -128, 127, true), signal("DemoStep", 8, 8)
       ])]
     };
@@ -2460,6 +2506,76 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
   }
 
   const MSG_TYPE_OPTIONS = ["Normal", "NM", "Diag"];
+  const SIG_VALTYPE_OPTIONS = ["Unsigned", "Signed", "IEEE Float", "IEEE Double"];
+
+  function maxUnsignedBigIntForBits(bitLen) {
+    const b = Math.max(1, Math.min(64, Math.trunc(Number(bitLen) || 1)));
+    return (1n << BigInt(b)) - 1n;
+  }
+
+  function maxUnsignedHexForBits(bitLen) {
+    return "0x" + maxUnsignedBigIntForBits(bitLen).toString(16).toUpperCase();
+  }
+
+  function rawIntBoundsForSignal(bitLen, isSigned) {
+    const b = Math.max(1, Math.min(64, Math.trunc(Number(bitLen) || 1)));
+    if (b <= 53) {
+      return isSigned
+        ? { low: -Math.pow(2, b - 1), high: Math.pow(2, b - 1) - 1 }
+        : { low: 0, high: Math.pow(2, b) - 1 };
+    }
+    const half = Number(1n << BigInt(b - 1));
+    return isSigned ? { low: -half, high: half - 1 } : { low: 0, high: Number((1n << BigInt(b)) - 1n) };
+  }
+
+  function computeRawMaxHex(length, factor, offset, min, max, valueType = "Unsigned") {
+    if (valueType === "IEEE Float") return "0xFFFFFFFF";
+    if (valueType === "IEEE Double") return "0xFFFFFFFFFFFFFFFF";
+    const maxCapBig = maxUnsignedBigIntForBits(length);
+    if (factor > 0 && max > min && length <= 53) {
+      const calcRawMax = Math.round((max - offset) / factor);
+      if (calcRawMax > 0 && BigInt(calcRawMax) <= maxCapBig) {
+        return "0x" + calcRawMax.toString(16).toUpperCase();
+      }
+    }
+    return "0x" + maxCapBig.toString(16).toUpperCase();
+  }
+
+  function getEffectiveSigValueType(sig) {
+    const vt = String(sig?.valueType || "").trim();
+    if (vt === "IEEE Float" || vt === "IEEE Double" || vt === "Signed" || vt === "Unsigned") return vt;
+    return sig?.signed ? "Signed" : "Unsigned";
+  }
+
+  function getDbcSignChar(sig) {
+    const vt = getEffectiveSigValueType(sig);
+    return (vt === "Signed" || vt === "IEEE Float" || vt === "IEEE Double" || sig?.signed) ? "-" : "+";
+  }
+
+  function normalizeSignalValueType(rawVal, fallbackSigned = false, allowMinusAsPlaceholder = false) {
+    const raw = String(rawVal ?? "").trim();
+    if (!raw) {
+      return { valueType: fallbackSigned ? "Signed" : "Unsigned", signed: Boolean(fallbackSigned), valid: true };
+    }
+    const s = raw.replace(/[\s_-]+/g, "").toLowerCase();
+    if (["ieeefloat", "float", "float32", "f32", "single", "单精度", "单精度浮点", "浮点", "浮点数"].includes(s) || (s.includes("float") && !s.includes("double") && !s.includes("64"))) {
+      return { valueType: "IEEE Float", signed: true, valid: true };
+    }
+    if (["ieeedouble", "double", "float64", "f64", "双精度", "双精度浮点"].includes(s) || s.includes("double") || s.includes("float64")) {
+      return { valueType: "IEEE Double", signed: true, valid: true };
+    }
+    if (allowMinusAsPlaceholder && ["-", "—", "–", "/", "n/a", "na", "none", "无"].includes(raw.toLowerCase())) {
+      return { valueType: "Unsigned", signed: false, valid: true, isPlaceholder: true };
+    }
+    if (["/", "—", "–", "n/a", "na", "none"].includes(raw.toLowerCase())) {
+      return { valueType: "Unsigned", signed: false, valid: true, isPlaceholder: true };
+    }
+    const isUnsigned = ["+", "unsigned", "无符号", "无符号数", "false", "0", "uint", "u8", "u16", "u32", "u64", "uint8", "uint16", "uint32", "bool", "boolean"].some((k) => raw.toLowerCase() === k || s === k || (k.length >= 4 && s.includes(k)));
+    if (isUnsigned) return { valueType: "Unsigned", signed: false, valid: true };
+    const isSigned = ["-", "signed", "有符号", "有符号数", "true", "1", "int", "s8", "s16", "s32", "s64", "sint", "int8", "int16", "int32"].some((k) => raw.toLowerCase() === k || s === k || (k.length >= 3 && s.includes(k)));
+    if (isSigned) return { valueType: "Signed", signed: true, valid: true };
+    return { valueType: "Unsigned", signed: false, valid: false };
+  }
   const MSG_SEND_TYPE_OPTIONS = ["Cycle", "Event", "IfActive", "CE", "CA"];
 
   function normalizeMsgType(rawVal) {
@@ -2554,6 +2670,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const baInitLines = [];
     const valLines = [];
     const muxLines = [];
+    const sigValTypeLines = [];
     const usedMsgNamesLower = new Set();
 
     messages.forEach((msg) => {
@@ -2581,7 +2698,10 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         const sigName = symMakeUniqueId(sig.name, usedSigNamesLower, 32, "", "Unnamed_Signal");
         const sigFmt = getEffectiveSigFormat(sig, msg);
         const bitInfo = getOccupiedBits(sig.startBit, sig.length, sigFmt);
-        const signChar = sig.signed ? "-" : "+";
+        const vType = getEffectiveSigValueType(sig);
+        const signChar = getDbcSignChar(sig);
+        if (vType === "IEEE Float") sigValTypeLines.push(`SIG_VALTYPE_ ${dbcId} ${sigName} : 1;`);
+        else if (vType === "IEEE Double") sigValTypeLines.push(`SIG_VALTYPE_ ${dbcId} ${sigName} : 2;`);
         const factor = Number(sig.factor ?? 1) || 1;
         const offset = Number(sig.offset) || 0;
         const min = Number(sig.min ?? 0);
@@ -2637,6 +2757,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     if (baInitLines.length > 0) lines.push(...baInitLines);
     if (valLines.length > 0) lines.push("", ...valLines);
     if (muxLines.length > 0) lines.push("", ...muxLines);
+    if (sigValTypeLines.length > 0) lines.push("", ...sigValTypeLines);
     return lines.join("\n");
   }
 
@@ -2648,7 +2769,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     return symCleanInline(str).replace(/"/g, "'");
   }
 
-  // PCAN Symbol Editor 6 (FormatVersion=6.0) 标准导出引擎（严格遵循官方 Enum=Name(...) 语法与 <=32 字符约束）
+  // PCAN Symbol Editor 6 (FormatVersion=6.0) 标准导出引擎
+  // 说明：导出与源码预览统一采用 PEAK v6.0 标准 `Enum=Name(...)` 语法（<=32 字符唯一标识符）；
+  // 反向解析器 parseSymToMessages 同时双向无损兼容 v6 `Enum=Name(...)` 与旧版 v5 `enum Name(...)` 语法及多行注释。
   function generateSymFromMessages(messages, titleName) {
     const lines = [
       "FormatVersion=6.0 // Do not edit this line!",
@@ -2662,14 +2785,17 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
 
     messages.forEach((msg) => {
       (msg.signals || []).forEach((sig) => {
+        const vType = getEffectiveSigValueType(sig);
+        // IEEE 浮点变量在 PCAN Symbol 规范中不绑定整型枚举表 /e:，其值说明通过行尾注释无损保留
+        if (vType === "IEEE Float" || vType === "IEEE Double") return;
+
         const rawEnums = (Array.isArray(sig.enumValues) && sig.enumValues.length > 0)
           ? sig.enumValues
           : extractValTable(sig.valDesc).map(({ key, label }) => [String(key), label]);
         if (rawEnums.length === 0) return;
 
         const len = Math.max(1, Math.min(64, Number(sig.length) || 1));
-        const rawLow = sig.signed ? -Math.pow(2, len - 1) : 0;
-        const rawHigh = sig.signed ? (Math.pow(2, len - 1) - 1) : (Math.pow(2, len) - 1);
+        const { low: rawLow, high: rawHigh } = rawIntBoundsForSignal(len, Boolean(sig.signed));
 
         const seenKeys = new Set();
         const seenLabelsLower = new Set();
@@ -2692,13 +2818,13 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (pairs.length > 0) {
           const enumName = symMakeUniqueId(sig.name, usedEnumNamesLower, 32, "VtSig", "VtEnum");
           sigEnumMap.set(sig, enumName);
-          enumLines.push(`enum ${enumName}(${pairs.join(", ")})`);
+          enumLines.push(`Enum=${enumName}(${pairs.join(", ")})`);
         }
       });
     });
 
     if (enumLines.length > 0) {
-      lines.push("{ENUMS}", ...enumLines, "");
+      lines.push("{ENUMS}", "// 标准 FormatVersion=6.0 Enum= 定义（解析器同时双向兼容 v6 Enum= 与 v5 enum 语法）", ...enumLines, "");
     }
 
     lines.push("{SENDRECEIVE}", "");
@@ -2714,8 +2840,11 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         ? (Math.floor(bitInfo.dbcStartBit / 8) * 8 + (7 - (bitInfo.dbcStartBit % 8)))
         : bitInfo.dbcStartBit;
 
-      const dataType = sig.signed ? "signed" : "unsigned";
-      const parts = [`Var=${varName} ${dataType} ${symStartBit},${len}`];
+      const vType = getEffectiveSigValueType(sig);
+      const isFloatSig = vType === "IEEE Float" || vType === "IEEE Double";
+      const dataType = vType === "IEEE Float" ? "float" : (vType === "IEEE Double" ? "double" : (sig.signed ? "signed" : "unsigned"));
+      const effLen = vType === "IEEE Float" ? 32 : (vType === "IEEE Double" ? 64 : len);
+      const parts = [`Var=${varName} ${dataType} ${symStartBit},${effLen}`];
       if (isMotorola) parts.push("-m");
 
       const unit = symQuote(sig.unit);
@@ -2729,12 +2858,11 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       if (factor !== 1) parts.push(`/f:${factor}`);
       if (offset !== 0) parts.push(`/o:${offset}`);
 
-      const rawLow = sig.signed ? -Math.pow(2, len - 1) : 0;
-      const rawHigh = sig.signed ? (Math.pow(2, len - 1) - 1) : (Math.pow(2, len) - 1);
+      const { low: rawLow, high: rawHigh } = rawIntBoundsForSignal(len, Boolean(sig.signed));
       const p1 = Number((rawLow * factor + offset).toFixed(6));
       const p2 = Number((rawHigh * factor + offset).toFixed(6));
-      const physCapMin = Math.min(p1, p2);
-      const physCapMax = Math.max(p1, p2);
+      const physCapMin = isFloatSig ? -3.4e38 : Math.min(p1, p2);
+      const physCapMax = isFloatSig ? 3.4e38 : Math.max(p1, p2);
 
       const enumName = sigEnumMap.get(sig);
       let effMin = physCapMin;
@@ -2744,14 +2872,21 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         const sMin = Number(sig.min ?? 0);
         const sMax = Number(sig.max ?? 0);
         if (Number.isFinite(sMin) && Number.isFinite(sMax) && sMax > sMin) {
-          const clampedMin = Math.max(physCapMin, Math.min(physCapMax, sMin));
-          const clampedMax = Math.max(physCapMin, Math.min(physCapMax, sMax));
-          if (clampedMax > clampedMin) {
-            effMin = clampedMin;
-            effMax = clampedMax;
-            if (effMin !== physCapMin || effMax !== physCapMax) {
-              parts.push(`/min:${effMin}`);
-              parts.push(`/max:${effMax}`);
+          if (isFloatSig) {
+            effMin = sMin;
+            effMax = sMax;
+            parts.push(`/min:${effMin}`);
+            parts.push(`/max:${effMax}`);
+          } else {
+            const clampedMin = Math.max(physCapMin, Math.min(physCapMax, sMin));
+            const clampedMax = Math.max(physCapMin, Math.min(physCapMax, sMax));
+            if (clampedMax > clampedMin) {
+              effMin = clampedMin;
+              effMax = clampedMax;
+              if (effMin !== physCapMin || effMax !== physCapMax) {
+                parts.push(`/min:${effMin}`);
+                parts.push(`/max:${effMax}`);
+              }
             }
           }
         }
@@ -2856,21 +2991,44 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     return lines.join("\r\n");
   }
 
-  // PCAN Symbol (.sym FormatVersion=5.0 / 6.0) 反向解析入模引擎（直接转换为标准模板结构）
+  // PCAN Symbol (.sym FormatVersion=5.0 / 6.0) 反向解析入模引擎
+  // 双向无损兼容：支持 v6 标准 `Enum=Name(...)` 与 v5 `enum Name(...)`、支持枚举文本内含括号/注释及多分支 Mux 公共信号归并
   function parseSymToMessages(symText, targetMotorolaFormat) {
     const motoFmt = normalizeByteOrder(targetMotorolaFormat) === "motor_msb" ? "Motorola MSB" : "Motorola LSB";
     const enumsMap = new Map();
     const text = String(symText || "").replace(/^\uFEFF/, "");
 
-    // 1. 解析 {ENUMS} 区块（兼容 v6 `Enum=Name(...)` 与 v5 `enum Name(...)` 及跨行枚举定义）
+    // 1. 引号感知的 {ENUMS} 区块解析器（双向兼容 `Enum=Name(...)` 与 `enum Name(...)`，防止引号内含 `)` 提前截断）
     const enumBlockMatch = text.match(/\{ENUMS\}([\s\S]*?)(?=\{[A-Z_]+\}|$)/i);
     if (enumBlockMatch) {
-      const enumBody = enumBlockMatch[1];
-      const enumDefRegex = /(?:^|\r?\n)\s*enum\s*=?\s*([A-Za-z0-9_]+)\s*\(([\s\S]*?)\)/gi;
-      let em;
-      while ((em = enumDefRegex.exec(enumBody)) !== null) {
-        const eName = em[1].trim().toLowerCase();
-        const pairsRaw = em[2];
+      const cleanEnumLines = enumBlockMatch[1]
+        .split(/\r?\n/)
+        .map((ln) => {
+          let inQ = false;
+          for (let i = 0; i < ln.length - 1; i++) {
+            if (ln[i] === '"') inQ = !inQ;
+            else if (!inQ && ln[i] === "/" && ln[i + 1] === "/") return ln.slice(0, i);
+          }
+          return ln;
+        })
+        .join("\n");
+
+      const enumHeadRegex = /(?:^|\n)\s*enum(?:\s*=\s*|\s+)([A-Za-z0-9_]+)\s*\(/gi;
+      let hm;
+      while ((hm = enumHeadRegex.exec(cleanEnumLines)) !== null) {
+        const eName = hm[1].trim().toLowerCase();
+        let cursor = enumHeadRegex.lastIndex;
+        let inQuotes = false;
+        let closeIdx = -1;
+        for (let i = cursor; i < cleanEnumLines.length; i++) {
+          const ch = cleanEnumLines[i];
+          if (ch === '"') inQuotes = !inQuotes;
+          else if (!inQuotes && ch === ")") { closeIdx = i; break; }
+        }
+        if (closeIdx === -1) break;
+        const pairsRaw = cleanEnumLines.slice(cursor, closeIdx);
+        enumHeadRegex.lastIndex = closeIdx + 1;
+
         const pairs = [];
         const pairRegex = /([+-]?(?:0x[0-9a-fA-F]+|\d+))\s*=\s*"([^"]*)"/g;
         let pm;
@@ -2985,6 +3143,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         const [, rawMuxName, mStartStr, mLenStr, mValStr, mRest] = muxMatch;
         const mVal = parseHexOrDec(mValStr, 0);
         currentMuxBranch = `m${mVal}`;
+        (currentMsg._muxBranchesSeen ??= new Set()).add(currentMuxBranch);
         if (!currentMsg.signals.some((s) => s.mux === "M")) {
           const mLen = Math.max(1, Number(mLenStr) || 1);
           const mSymStart = Number(mStartStr) || 0;
@@ -2997,6 +3156,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             tableStartBit = motoFmt === "Motorola LSB" ? motorolaMsbToLsb(dbcMsb, mLen) : dbcMsb;
           }
           const cleanSelector = sanitizeDbcIdentifier(rawMuxName.replace(/_\d+$/, ""), "Mux_Selector");
+          const { high: muxMax } = rawIntBoundsForSignal(mLen, false);
           currentMsg.signals.unshift({
             id: `sig_sym_mux_${currentMsg.signals.length}`,
             name: cleanSelector,
@@ -3005,10 +3165,10 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             startByte: Math.floor(tableStartBit / 8),
             startBit: tableStartBit,
             length: mLen,
-            factor: 1, offset: 0, min: 0, max: Math.pow(2, mLen) - 1,
-            rawMin: "0x0", rawMax: "0x" + (Math.pow(2, mLen) - 1).toString(16).toUpperCase(),
+            factor: 1, offset: 0, min: 0, max: muxMax,
+            rawMin: "0x0", rawMax: maxUnsignedHexForBits(mLen),
             initVal: "0x0", invalidVal: "", comment: "", unit: "", valDesc: "",
-            signed: false, mux: "M", rxNode: "Vector__XXX", enumValues: undefined
+            signed: false, valueType: "Unsigned", mux: "M", rxNode: "Vector__XXX", enumValues: undefined
           });
         }
         continue;
@@ -3034,16 +3194,15 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         const rawVarName = headMatch[1].replace(/^"|"$/g, "");
         const varType = headMatch[2].toLowerCase();
         const symStartBit = Number(headMatch[3] ?? 0);
-        const length = varType === "bit" ? 1 : Math.max(1, Number(headMatch[4] ?? 8));
+        const isSymFloat = varType === "float";
+        const isSymDouble = varType === "double";
+        const length = varType === "bit" ? 1 : (isSymFloat ? 32 : (isSymDouble ? 64 : Math.max(1, Number(headMatch[4] ?? 8))));
         const switches = headMatch[5] || "";
 
         const sigName = sanitizeDbcIdentifier(rawVarName, "Sig");
-        if (currentMuxBranch && currentMsg.signals.some((s) => s.name === sigName && !s.mux)) {
-          continue; // 公共信号已在首分支添加
-        }
-
         const isMoto = /(?:^|\s)-m(?:\s|$)/i.test(switches);
-        const isSigned = varType === "signed" || (varType !== "unsigned" && /(?:^|\s)-s(?:\s|$)/i.test(switches));
+        const isSigned = isSymFloat || isSymDouble || varType === "signed" || (varType !== "unsigned" && /(?:^|\s)-s(?:\s|$)/i.test(switches));
+        const valueType = isSymFloat ? "IEEE Float" : (isSymDouble ? "IEEE Double" : (isSigned ? "Signed" : "Unsigned"));
 
         let sigFormat = "Intel";
         let tableStartBit = symStartBit;
@@ -3053,20 +3212,36 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           tableStartBit = motoFmt === "Motorola LSB" ? motorolaMsbToLsb(dbcMsb, length) : dbcMsb;
         }
 
+        // 多分支 Mux 公共信号去重归并：若同一信号在多个 Mux 分支中以相同位段重复出现，记录其分支集合而不重复克隆
+        if (currentMuxBranch) {
+          const dupSig = currentMsg.signals.find((s) =>
+            s.mux !== "M" && s.name === sigName && s.startBit === tableStartBit && s.length === length
+          );
+          if (dupSig) {
+            (dupSig._muxSeen ??= new Set(dupSig.mux ? [dupSig.mux] : [])).add(currentMuxBranch);
+            continue;
+          }
+        }
+
         const getSw = (re) => { const m = switches.match(re); return m ? m[1] : null; };
         const unit = getSw(/\/u:"([^"]*)"/i) ?? getSw(/\/u:([^\s/]+)/i) ?? "";
         const factor = Number(getSw(/\/f:([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/i) ?? 1) || 1;
         const offset = Number(getSw(/\/o:([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/i) ?? 0) || 0;
 
-        const rawLow = isSigned ? -Math.pow(2, length - 1) : 0;
-        const rawHigh = isSigned ? (Math.pow(2, length - 1) - 1) : (Math.pow(2, length) - 1);
-        const natMin = Math.min(rawLow * factor + offset, rawHigh * factor + offset);
-        const natMax = Math.max(rawLow * factor + offset, rawHigh * factor + offset);
-
         const minSw = getSw(/\/min:([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/i);
         const maxSw = getSw(/\/max:([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/i);
-        const min = minSw !== null ? Number(minSw) : Number(natMin.toFixed(6));
-        const max = maxSw !== null ? Number(maxSw) : Number(natMax.toFixed(6));
+        let min = 0;
+        let max = 0;
+        if (isSymFloat || isSymDouble) {
+          min = minSw !== null ? Number(minSw) : 0;
+          max = maxSw !== null ? Number(maxSw) : 0;
+        } else {
+          const { low: rawLow, high: rawHigh } = rawIntBoundsForSignal(length, isSigned);
+          const natMin = Math.min(rawLow * factor + offset, rawHigh * factor + offset);
+          const natMax = Math.max(rawLow * factor + offset, rawHigh * factor + offset);
+          min = minSw !== null ? Number(minSw) : Number(natMin.toFixed(6));
+          max = maxSw !== null ? Number(maxSw) : Number(natMax.toFixed(6));
+        }
 
         const defSw = getSw(/\/d:(0x[0-9a-fA-F]+|[+-]?\d+(?:\.\d+)?)/i);
         let initVal = "0x0";
@@ -3087,9 +3262,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           finalValDesc = enumValues.map(([k, lbl]) => `${k}:${lbl}`).join("\n");
         }
 
-        const rawMaxNum = Math.max(0, Math.min(Math.pow(2, length) - 1, factor > 0 && max > min ? Math.round((max - offset) / factor) : (Math.pow(2, length) - 1)));
-
-        currentMsg.signals.push({
+        const sigObj = {
           id: `sig_sym_${currentMsg.signals.length}_${Math.random().toString(36).slice(2, 5)}`,
           name: sigName,
           desc: finalDesc,
@@ -3099,22 +3272,37 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           length,
           factor, offset, min, max,
           rawMin: "0x0",
-          rawMax: "0x" + rawMaxNum.toString(16).toUpperCase(),
+          rawMax: computeRawMaxHex(length, factor, offset, min, max, valueType),
           initVal,
           invalidVal: unpacked.invalidVal || "",
           comment: unpacked.comment || "",
           unit,
           valDesc: finalValDesc,
           signed: isSigned,
+          valueType,
           mux: currentMuxBranch || "",
           rxNode: "Vector__XXX",
           enumValues: enumValues ? enumValues.map(([k, v]) => [k, v]) : undefined
-        });
+        };
+        if (currentMuxBranch) sigObj._muxSeen = new Set([currentMuxBranch]);
+        currentMsg.signals.push(sigObj);
         syncMessageFormatSummary(currentMsg);
       }
     }
 
     messagesList.forEach((m) => {
+      const totalMuxBranches = m._muxBranchesSeen ? m._muxBranchesSeen.size : 0;
+      if (totalMuxBranches > 1) {
+        m.signals.forEach((s) => {
+          if (s.mux !== "M" && s._muxSeen && s._muxSeen.size >= totalMuxBranches) {
+            s.mux = ""; // 在所有复用分支中均出现的信号还原为报文公共信号
+          }
+          delete s._muxSeen;
+        });
+      } else {
+        m.signals.forEach((s) => { delete s._muxSeen; });
+      }
+      delete m._muxBranchesSeen;
       m.msgType = normalizeMsgType(m.msgType);
       m.sendType = normalizeSendType(m.sendType, m.cycleTime);
     });
@@ -3184,20 +3372,16 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         }
 
         const startByte = Math.floor(tableStartBit / 8);
-        let rawMaxNum = Math.pow(2, length) - 1;
-        if (factor > 0 && max > min) {
-          const calcRawMax = Math.round((max - offset) / factor);
-          if (calcRawMax > 0 && calcRawMax <= rawMaxNum) rawMaxNum = calcRawMax;
-        }
+        const rawMaxHex = computeRawMaxHex(length, factor, offset, min, max, signChar === "-" ? "Signed" : "Unsigned");
         if (rxNodeRaw && rxNodeRaw !== "Vector__XXX" && !currentMsg.rxNode) currentMsg.rxNode = rxNodeRaw;
 
         currentMsg.signals.push({
           id: `sig_${currentMsg.dbcId}_${currentMsg.signals.length}`,
           name: sigName, desc: "", format: sigFormat, startByte, startBit: tableStartBit, length,
           factor, offset, min, max,
-          rawMin: "0x0", rawMax: "0x" + rawMaxNum.toString(16).toUpperCase(),
+          rawMin: "0x0", rawMax: rawMaxHex,
           initVal: "0x0", invalidVal: "", comment: "", unit, valDesc: "",
-          signed: signChar === "-", mux, rxNode: rxNodeRaw, enumValues: undefined
+          signed: signChar === "-", valueType: signChar === "-" ? "Signed" : "Unsigned", mux, rxNode: rxNodeRaw, enumValues: undefined
         });
         syncMessageFormatSummary(currentMsg);
       }
@@ -3310,11 +3494,19 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       if (!matched) throw new Error("无法保留复用范围 SG_MUL_VAL_: " + name);
     }
 
+    const sigValTypeRegex = /^\s*SIG_VALTYPE_\s+(\d+)\s+([A-Za-z0-9_]+)\s*:\s*([0123])\s*;/gm;
+    for (const [, id, name, vtCode] of dbcText.matchAll(sigValTypeRegex)) {
+      forEachSigWithId(id, name, (sig) => {
+        if (vtCode === "1") { sig.valueType = "IEEE Float"; sig.signed = true; sig.rawMax = "0xFFFFFFFF"; }
+        else if (vtCode === "2") { sig.valueType = "IEEE Double"; sig.signed = true; sig.rawMax = "0xFFFFFFFFFFFFFFFF"; }
+      });
+    }
+
     return messagesList;
   }
 
   /* ============================================================================
-   * 4B. 31 列行业标准协议母版定义 & 非标旧表前置归一化填表器 (ETL Sniffer)
+   * 4B. 31 列行业标准协议母版 & 四阶段深层行列探测 + CAN 物理方程归一化引擎
    * ========================================================================== */
   const STANDARD_TEMPLATE_HEADERS = [
     "Msg Name\n报文名称", "Msg Type\n报文类型", "Frame Type\n帧类型", "Msg ID\n报文标识符", "Msg Send Type\n报文发送类型",
@@ -3329,40 +3521,42 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     "Remarks\n备注", "DBC Enum JSON\nDBC值表JSON", "Mux Ranges JSON\n复用范围JSON"
   ];
 
-  // 严格区分 exact（精确整词匹配）与 substr（特异性长词子串匹配），彻底消除 message / signal / length 短词跨列抢占
+  // 严格区分 exact（精确整词匹配）与 substr（特异性长词子串匹配），扩展常见工程别名
   const SCHEMA_RULES = [
     { key: "enumValues", label: "DBC值表JSON", exact: ["dbc值表json", "dbcenumjson"], substr: ["dbc值表json", "dbcenumjson"], excludes: [] },
     { key: "muxRules",   label: "复用范围JSON", exact: ["复用范围json", "muxrangesjson"], substr: ["复用范围json", "muxrangesjson"], excludes: [] },
     { key: "msgType",    label: "报文类型(Normal/NM/Diag)", exact: ["报文类型", "消息类型", "报文类别", "msgtype", "messagetype"], substr: ["报文类型", "消息类型", "msgtype", "messagetype"], excludes: ["send", "frame", "signal", "发送", "帧", "信号"] },
     { key: "frameType",  label: "帧类型(Std/Ext)", exact: ["帧类型", "帧格式", "frametype", "frameformat", "idtype"], substr: ["帧类型", "frametype"], excludes: ["send", "发送", "byteorder"] },
-    { key: "sendType",   label: "报文发送类型", exact: ["报文发送类型", "发送类型", "msgsendtype", "sendtype", "transmittype"], substr: ["报文发送类型", "msgsendtype", "transmittype"], excludes: ["signal", "信号"] },
-    { key: "canId",      label: "报文标识符(ID)", exact: ["报文标识符", "消息标识符", "报文id", "消息id", "canid", "messageid", "msgid", "id", "标识符"], substr: ["报文标识符", "消息标识符", "报文id", "消息id", "canid", "messageid", "msgid", "frameid"], excludes: ["spn", "pgn", "type", "类型"] },
-    { key: "msgName",    label: "报文名称", exact: ["报文名称", "消息名称", "messagename", "msgname", "message"], substr: ["报文名称", "消息名称", "messagename", "msgname"], excludes: ["id", "type", "send", "cycle", "length", "fast", "delay", "reption", "desc", "comment", "类型", "周期", "长度", "描述", "注释"] },
+    { key: "sendType",   label: "报文发送类型", exact: ["报文发送类型", "发送类型", "发送方式", "msgsendtype", "sendtype", "transmittype"], substr: ["报文发送类型", "发送方式", "msgsendtype", "transmittype"], excludes: ["signal", "信号"] },
+    { key: "canId",      label: "报文标识符(ID)", exact: ["报文标识符", "消息标识符", "报文id", "消息id", "帧id", "canid", "messageid", "msgid", "id", "标识符", "arbitrationid"], substr: ["报文标识符", "消息标识符", "报文id", "消息id", "帧id", "canid", "messageid", "msgid", "frameid", "arbitrationid"], excludes: ["spn", "pgn", "type", "类型"] },
+    { key: "msgName",    label: "报文名称", exact: ["报文名称", "消息名称", "帧名称", "messagename", "msgname", "framename", "message"], substr: ["报文名称", "消息名称", "帧名称", "messagename", "msgname", "framename"], excludes: ["id", "type", "send", "cycle", "length", "fast", "delay", "reption", "desc", "comment", "类型", "周期", "长度", "描述", "注释"] },
     { key: "msgDesc",    label: "报文注释/描述", exact: ["报文描述", "报文注释", "消息描述", "报文说明", "msgcomment", "messagedescription", "msgdesc", "messagecomment"], substr: ["报文描述", "报文注释", "消息描述", "报文说明", "msgcomment", "messagedescription", "msgdesc", "messagecomment"], excludes: [] },
     { key: "sigName",    label: "信号名称", exact: ["信号名称", "signalname", "signame", "signal"], substr: ["信号名称", "signalname", "signame"], excludes: ["description", "value", "min", "max", "length", "send", "type", "group", "描述", "值", "最小", "最大", "长度", "发送", "类型"] },
-    { key: "sigLength",  label: "信号长度(Bit)", exact: ["信号长度", "位长", "length", "bitlength", "signallength", "size"], substr: ["信号长度", "数据长度bit", "长度bit", "size长度", "sizebits", "datasize数据长度", "位长", "signallength", "bitlength", "datalengthbits"], excludes: ["msg", "message", "报文", "消息", "byte", "字节"] },
-    { key: "startBit",   label: "起始位/信号位置", exact: ["起始位", "信号位置", "位位置", "startbit", "bitposition", "bitpos"], substr: ["起始位", "信号位置", "位位置", "startbit", "bitposition", "bitpos"], excludes: ["length", "size", "byteorder", "长度"] },
-    { key: "startByte",  label: "起始字节", exact: ["起始字节", "startbyte", "bytepos"], substr: ["起始字节", "startbyte", "bytepos"], excludes: ["order", "length", "排列", "长度"] },
-    { key: "msgFormat",  label: "字节序/排列格式", exact: ["报文格式", "信号格式", "排列格式", "字节序", "byteorder", "endian", "format"], substr: ["报文格式", "信号格式", "排列格式", "字节序", "byteorder", "endian"], excludes: ["frame", "帧"] },
-    { key: "cycleTime",  label: "报文周期(ms)", exact: ["报文周期时间", "报文周期", "固定周期", "周期时间", "周期", "fixedperiodic", "msgcycletime", "cycletime", "cycle"], substr: ["报文周期时间", "报文周期", "固定周期", "周期时间", "fixedperiodic", "msgcycletime", "cycletime"], excludes: ["event", "fast", "delay", "事件", "快速", "延时"] },
-    { key: "dlc",        label: "报文长度(DLC)", exact: ["报文长度", "消息长度", "数据长度", "dlc", "msglength", "messagelength"], substr: ["报文长度", "消息长度", "dlc", "msglength", "messagelength"], excludes: ["bit", "signal", "信号"] },
-    { key: "valDesc",    label: "信号值描述/编码", exact: ["信号值描述", "编码方式", "值描述", "枚举描述", "signalvaluedescription", "valuedescription", "coding", "valuetable", "values"], substr: ["信号值描述", "编码方式", "值描述", "枚举描述", "signalvaluedescription", "valuedescription", "coding", "valuetable"], excludes: ["json"] },
-    { key: "sigDesc",    label: "信号描述", exact: ["信号描述", "信号说明", "signaldescription", "description"], substr: ["信号描述", "信号说明", "signaldescription"], excludes: ["value", "值", "msg", "message", "报文"] },
-    { key: "factor",     label: "精度/Factor", exact: ["精度", "分辨率", "系数", "品质因数", "factor", "resolution", "scale"], substr: ["精度", "分辨率", "品质因数", "factor", "resolution"], excludes: [] },
-    { key: "offset",     label: "偏移量/Offset", exact: ["偏移量", "偏移", "offset"], substr: ["偏移量", "偏移", "offset"], excludes: [] },
+    { key: "sigLength",  label: "信号长度(Bit)", exact: ["信号长度", "位长", "位宽", "length", "bitlength", "signallength", "size", "bits"], substr: ["信号长度", "数据长度bit", "长度bit", "size长度", "sizebits", "datasize数据长度", "位长", "位宽", "signallength", "bitlength", "datalengthbits"], excludes: ["msg", "message", "报文", "消息", "byte", "字节"] },
+    { key: "startBit",   label: "起始位/信号位置", exact: ["起始位", "信号位置", "位位置", "startbit", "bitposition", "bitpos", "lsb", "msb"], substr: ["起始位", "信号位置", "位位置", "startbit", "bitposition", "bitpos"], excludes: ["length", "size", "byteorder", "长度"] },
+    { key: "startByte",  label: "起始字节", exact: ["起始字节", "字节位置", "startbyte", "bytepos", "byte"], substr: ["起始字节", "字节位置", "startbyte", "bytepos"], excludes: ["order", "length", "排列", "长度"] },
+    { key: "msgFormat",  label: "字节序/排列格式", exact: ["报文格式", "信号格式", "排列格式", "字节序", "格式", "byteorder", "endian", "endianness", "format"], substr: ["报文格式", "信号格式", "排列格式", "字节序", "byteorder", "endian"], excludes: ["frame", "帧"] },
+    { key: "cycleTime",  label: "报文周期(ms)", exact: ["报文周期时间", "报文周期", "固定周期", "周期时间", "发送周期", "周期", "周期ms", "fixedperiodic", "msgcycletime", "cycletime", "cycle", "period"], substr: ["报文周期时间", "报文周期", "固定周期", "周期时间", "发送周期", "fixedperiodic", "msgcycletime", "cycletime"], excludes: ["event", "fast", "delay", "事件", "快速", "延时"] },
+    { key: "dlc",        label: "报文长度(DLC)", exact: ["报文长度", "消息长度", "数据长度", "字节长度", "dlc", "msglength", "messagelength"], substr: ["报文长度", "消息长度", "字节长度", "dlc", "msglength", "messagelength"], excludes: ["bit", "signal", "信号"] },
+    { key: "valDesc",    label: "信号值描述/编码", exact: ["信号值描述", "编码方式", "值描述", "信号值定义", "枚举描述", "signalvaluedescription", "valuedescription", "coding", "valuetable", "values"], substr: ["信号值描述", "信号值定义", "编码方式", "值描述", "枚举描述", "signalvaluedescription", "valuedescription", "coding", "valuetable"], excludes: ["json"] },
+    { key: "sigDesc",    label: "信号描述", exact: ["信号描述", "信号说明", "信号含义", "功能描述", "signaldescription", "description"], substr: ["信号描述", "信号说明", "信号含义", "signaldescription"], excludes: ["value", "值", "msg", "message", "报文"] },
+    { key: "factor",     label: "精度/Factor", exact: ["精度", "分辨率", "系数", "比例因子", "品质因数", "factor", "resolution", "scale", "slope"], substr: ["精度", "分辨率", "比例因子", "品质因数", "factor", "resolution"], excludes: [] },
+    { key: "offset",     label: "偏移量/Offset", exact: ["偏移量", "偏移", "offset", "bias"], substr: ["偏移量", "偏移", "offset", "bias"], excludes: [] },
     { key: "rawMin",     label: "总线最小值(Raw)", exact: ["总线最小值", "原始最小值", "rawmin", "busmin", "signalminvalue"], substr: ["总线最小值", "原始最小值", "mincomputervalue", "signalminvaluehex", "signalminvalue", "rawmin", "busmin"], excludes: ["phy", "physical", "物理"] },
-    { key: "rawMax",     label: "总线最大值(Raw)", exact: ["总线最大值", "原始最大值", "rawmax", "busmax", "signalmaxvalue"], substr: ["总线最大值", "原始最大值", "maxcomputervalue", "signalmaxvaluehex", "signalmaxvalue", "rawmax", "busmax"], excludes: ["phy", "physical", "物理"] },
-    { key: "min",        label: "物理最小值", exact: ["物理最小值", "最小值", "min", "physmin", "physicalmin", "signalminvaluephy"], substr: ["物理最小值", "minphysical", "signalminvaluephy", "signalminvaluephys", "physmin", "physicalmin", "最小值"], excludes: ["computer", "raw", "bus", "hex", "总线", "原始"] },
-    { key: "max",        label: "物理最大值", exact: ["物理最大值", "最大值", "max", "physmax", "physicalmax", "signalmaxvaluephy"], substr: ["物理最大值", "maxphysical", "signalmaxvaluephy", "signalmaxvaluephys", "physmax", "physicalmax", "最大值"], excludes: ["computer", "raw", "bus", "hex", "总线", "原始"] },
-    { key: "initVal",    label: "初始值/默认值", exact: ["初始值", "默认值", "initialvalue", "initvalue", "init", "startvalue"], substr: ["初始值", "默认值", "defaultvalue", "initialvalue", "initvalue", "startvalue"], excludes: ["error", "invalid", "inactive", "故障", "无效", "非使能"] },
-    { key: "invalidVal", label: "无效值(Hex)", exact: ["无效值", "invalidvalue"], substr: ["无效值", "invalidvalue"], excludes: [] },
-    { key: "unit",       label: "单位", exact: ["单位", "unit", "units"], substr: ["单位", "unit"], excludes: [] },
-    { key: "signed",     label: "数据类型/符号", exact: ["符号类型", "数据类型", "datatype", "datetype", "signed", "signedness"], substr: ["符号类型", "数据类型", "datatype", "datetype", "signedness"], excludes: [] },
-    { key: "mux",        label: "复用标记", exact: ["复用标记", "复用", "multiplexing", "multiplex", "mux"], substr: ["复用标记", "multiplexing", "multiplex"], excludes: ["json", "range", "范围"] },
-    { key: "txNode",     label: "发送节点(Sender)", exact: ["发送节点", "发送端", "sender", "transmitter", "txnode"], substr: ["发送节点", "发送端", "sender", "transmitter", "txnode"], excludes: [] },
-    { key: "rxNode",     label: "接收节点(Receiver)", exact: ["接收节点", "接收端", "receiver", "receivers", "rxnode"], substr: ["接收节点", "接收端", "receiver", "receivers", "rxnode"], excludes: [] },
-    { key: "comment",    label: "备注(Remarks)", exact: ["备注", "说明", "remarks", "remark", "comments", "comment"], substr: ["备注", "remarks", "comments"], excludes: ["msg", "message", "signal", "报文", "信号", "修改"] }
+    { key: "rawMax",     label: "总线最大值(Raw)", exact: ["总线最大值", "总线值最大值", "原始最大值", "rawmax", "busmax", "signalmaxvalue"], substr: ["总线最大值", "总线值最大值", "原始最大值", "maxcomputervalue", "signalmaxvaluehex", "signalmaxvalue", "rawmax", "busmax"], excludes: ["phy", "physical", "物理"] },
+    { key: "min",        label: "物理最小值", exact: ["物理最小值", "最小值", "min", "low", "physmin", "physicalmin", "signalminvaluephy"], substr: ["物理最小值", "minphysical", "signalminvaluephy", "signalminvaluephys", "physmin", "physicalmin", "最小值"], excludes: ["computer", "raw", "bus", "hex", "总线", "原始"] },
+    { key: "max",        label: "物理最大值", exact: ["物理最大值", "最大值", "max", "high", "physmax", "physicalmax", "signalmaxvaluephy"], substr: ["物理最大值", "maxphysical", "signalmaxvaluephy", "signalmaxvaluephys", "physmax", "physicalmax", "最大值"], excludes: ["computer", "raw", "bus", "hex", "总线", "原始"] },
+    { key: "initVal",    label: "初始值/默认值", exact: ["初始值", "默认值", "initialvalue", "initvalue", "init", "startvalue", "default"], substr: ["初始值", "默认值", "defaultvalue", "initialvalue", "initvalue", "startvalue"], excludes: ["error", "invalid", "inactive", "故障", "无效", "非使能"] },
+    { key: "invalidVal", label: "无效值(Hex)", exact: ["无效值", "invalidvalue", "invalid"], substr: ["无效值", "invalidvalue"], excludes: [] },
+    { key: "unit",       label: "单位", exact: ["单位", "物理单位", "unit", "units"], substr: ["单位", "unit"], excludes: [] },
+    { key: "signed",     label: "数据类型/符号", exact: ["符号类型", "数据类型", "符号", "datatype", "datetype", "signed", "signedness", "valuetype"], substr: ["符号类型", "数据类型", "datatype", "datetype", "signedness", "valuetype"], excludes: [] },
+    { key: "mux",        label: "复用标记", exact: ["复用标记", "复用", "多路复用", "multiplexing", "multiplex", "mux"], substr: ["复用标记", "多路复用", "multiplexing", "multiplex"], excludes: ["json", "range", "范围"] },
+    { key: "txNode",     label: "发送节点(Sender)", exact: ["发送节点", "发送端", "发送方", "源节点", "sender", "transmitter", "txnode", "tx"], substr: ["发送节点", "发送端", "发送方", "源节点", "sender", "transmitter", "txnode"], excludes: [] },
+    { key: "rxNode",     label: "接收节点(Receiver)", exact: ["接收节点", "接收端", "接收方", "目标节点", "receiver", "receivers", "rxnode", "rx"], substr: ["接收节点", "接收端", "接收方", "目标节点", "receiver", "receivers", "rxnode"], excludes: [] },
+    { key: "comment",    label: "备注(Remarks)", exact: ["备注", "说明", "补充说明", "remarks", "remark", "comments", "comment", "note"], substr: ["备注", "补充说明", "remarks", "comments"], excludes: ["msg", "message", "signal", "报文", "信号", "修改", "change"] }
   ];
+
+  const SCHEMA_LABEL_MAP = Object.fromEntries(SCHEMA_RULES.map((r) => [r.key, r.label]));
 
   function cleanHeaderCell(val) {
     return String(val ?? "").replace(/[\s\r\n_()（）[\]/\\.:：-]+/g, "").toLowerCase();
@@ -3398,22 +3592,139 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
   // 矩阵里表示"不参与"的占位符：嗅探时忽略，不能因此否决整列节点
   const NON_SR_PLACEHOLDERS = new Set(["-", "—", "–", "/", "N/A", "NA", "×"]);
 
-  // 通用收发节点矩阵嗅探：同时兼容双表头 `ECU:xxx` 与单行表头无前缀节点列（如 PTC ~ AC 填小写 s / r）
+  const COMMON_AUTO_UNITS = new Set([
+    "%", "℃", "°c", "c", "k", "v", "mv", "kv", "a", "ma", "w", "kw", "wh", "kwh",
+    "rpm", "r/min", "km/h", "kph", "mph", "m/s", "m/s2", "m/s^2", "g",
+    "pa", "kpa", "mpa", "bar", "mbar", "psi", "nm", "n.m", "n·m",
+    "ms", "us", "s", "sec", "min", "h", "hr", "hz", "khz",
+    "deg", "°", "rad", "deg/s", "°/s", "mm", "cm", "m", "km",
+    "l", "ml", "l/min", "l/h", "kg", "Ω", "ohm", "kΩ", "mΩ", "db"
+  ]);
+  const POW2_MINUS_1_SET = new Set([1, 3, 7, 15, 31, 63, 127, 255, 511, 1023, 2047, 4095, 8191, 16383, 32767, 65535, 131071, 262143, 524287, 1048575, 16777215, 4294967295]);
+  const COMMON_CYCLES_SET = new Set([5, 10, 20, 25, 30, 40, 50, 100, 200, 250, 500, 1000, 2000, 3000, 5000, 10000]);
+  const COMMON_BITLENS_SET = new Set([1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 15, 16, 20, 24, 32, 48, 64]);
+  const CLOSED_KEYWORD_SET = new Set([
+    "intel", "motorola", "motorolalsb", "motorolamsb", "lsb", "msb", "littleendian", "bigendian",
+    "unsigned", "signed", "ieeefloat", "ieeedouble", "float", "double",
+    "normal", "nm", "diag", "cycle", "cyclic", "event", "ifactive", "ce", "ca", "standard", "extended",
+    "s", "r", "tx", "rx", "y", "√", "true", "false"
+  ]);
+
+  function isCanHexIdToken(str) {
+    const s = String(str ?? "").trim();
+    if (!s || s.length > 12) return false;
+    if (/^0x[0-9a-fA-F]{1,8}x?$/i.test(s)) {
+      const n = parseInt(s.replace(/x$/i, ""), 16);
+      return Number.isFinite(n) && n >= 0 && n <= 0x1fffffff;
+    }
+    if (/^[0-9a-fA-F]{3,8}[hHxX]$/i.test(s)) {
+      const n = parseInt(s.slice(0, -1), 16);
+      return Number.isFinite(n) && n >= 0 && n <= 0x1fffffff;
+    }
+    if (/^[0-9a-fA-F]{8}$/.test(s) && /[a-fA-F]/.test(s)) {
+      const n = parseInt(s, 16);
+      return Number.isFinite(n) && n >= 0 && n <= 0x1fffffff;
+    }
+    return false;
+  }
+
+  function isSheetNoteParagraph(str) {
+    const s = String(str ?? "").trim();
+    if (!s) return false;
+    if (/^(?:说明|备注|注意|注|备注说明|填表说明|note|notes|remark|remarks)\s*[:：]/i.test(s)) return true;
+    if (/^\d+\s*[、.．)]\s*\S+/.test(s) && s.length > 14) return true;
+    if (s.length > 42 && /[。；;，,]/.test(s)) return true;
+    if ((s.match(/\n/g) || []).length >= 2 && s.length > 30) return true;
+    return false;
+  }
+
+  // Stage 1: 物理网格预处理（仅克隆网格与建立横向合并表头索引；纵向合并严格在定界表头区与数据区后分域展开，杜绝误复制多行枚举信号）
+  function preparePhysicalGrid(rows2D, merges) {
+    const workRows = rows2D.map((r) => (Array.isArray(r) ? r.slice() : []));
+    const horizMergeMap = new Map(); // "r:c1" -> { c1, c2 }
+    if (Array.isArray(merges)) {
+      for (const m of merges) {
+        if (m.r1 === m.r2 && m.c2 > m.c1 && m.r1 < 80) {
+          horizMergeMap.set(`${m.r1}:${m.c1}`, { c1: m.c1, c2: m.c2 });
+        }
+      }
+    }
+    return { workRows, horizMergeMap };
+  }
+
+  function propagateHeaderVerticalMerges(workRows, merges, headerRowIdx, dataStartRow) {
+    if (headerRowIdx < 0 || !Array.isArray(merges) || merges.length === 0) return;
+    for (const m of merges) {
+      if (m.c1 === m.c2 && m.r1 >= headerRowIdx && m.r1 < dataStartRow && m.r2 > m.r1) {
+        const topVal = (workRows[m.r1] || [])[m.c1];
+        if (topVal !== undefined && String(topVal).trim() !== "") {
+          for (let rr = m.r1 + 1; rr <= Math.min(m.r2, dataStartRow - 1, workRows.length - 1); rr++) {
+            while (workRows[rr].length <= m.c1) workRows[rr].push("");
+            if (String(workRows[rr][m.c1] ?? "").trim() === "") workRows[rr][m.c1] = topVal;
+          }
+        }
+      }
+    }
+  }
+
+  function propagateDataMsgVerticalMerges(workRows, merges, dataStartRow, colMap) {
+    if (!Array.isArray(merges) || merges.length === 0) return;
+    const msgLevelCols = new Set(
+      ["msgName", "msgType", "frameType", "canId", "sendType", "cycleTime", "dlc", "msgDesc", "txNode"]
+        .map((k) => colMap[k])
+        .filter((idx) => idx !== undefined)
+    );
+    if (msgLevelCols.size === 0) return;
+    for (const m of merges) {
+      if (m.c1 === m.c2 && m.r2 >= dataStartRow && m.r2 > m.r1 && msgLevelCols.has(m.c1)) {
+        const topVal = (workRows[m.r1] || [])[m.c1];
+        if (topVal !== undefined && String(topVal).trim() !== "") {
+          for (let rr = Math.max(dataStartRow, m.r1 + 1); rr <= Math.min(m.r2, workRows.length - 1); rr++) {
+            const rArr = workRows[rr] || [];
+            const sigCell = colMap.sigName !== undefined ? String(rArr[colMap.sigName] ?? "").trim() : "";
+            const bitCell = colMap.startBit !== undefined ? String(rArr[colMap.startBit] ?? "").trim() : "";
+            const lenCell = colMap.sigLength !== undefined ? String(rArr[colMap.sigLength] ?? "").trim() : "";
+            // 仅当目标行确实是独立信号行（而非单信号跨多行枚举续写行）时才传播所属报文属性
+            if (!sigCell && !bitCell && !lenCell) continue;
+            while (workRows[rr].length <= m.c1) workRows[rr].push("");
+            if (String(workRows[rr][m.c1] ?? "").trim() === "") workRows[rr][m.c1] = topVal;
+          }
+        }
+      }
+    }
+  }
+
+  // 通用收发节点矩阵嗅探：同时兼容单/双/三行表头 `ECU:xxx`、无前缀节点列及无表头纯 S/R 矩阵列
   function sniffEcuMatrixColumns(rows2D, headerRowIdx, hasDualHeader, dataStartRow, mappedColsSet) {
-    const hdrRow = hasDualHeader ? (rows2D[headerRowIdx + 1] || []) : (rows2D[headerRowIdx] || []);
-    const primaryRow = rows2D[headerRowIdx] || [];
-    const maxCols = Math.max(hdrRow.length, primaryRow.length);
+    const leafHdrIdx = headerRowIdx >= 0 ? Math.max(headerRowIdx, dataStartRow - 1) : -1;
+    let maxCols = 0;
+    if (headerRowIdx >= 0) {
+      for (let hr = headerRowIdx; hr <= leafHdrIdx; hr++) {
+        if (rows2D[hr] && rows2D[hr].length > maxCols) maxCols = rows2D[hr].length;
+      }
+    }
+    for (let r = dataStartRow; r < Math.min(rows2D.length, dataStartRow + 60); r++) {
+      if (rows2D[r] && rows2D[r].length > maxCols) maxCols = rows2D[r].length;
+    }
     const candidates = [];
     const confirmedCols = [];
 
     for (let c = 0; c < maxCols; c++) {
       if (mappedColsSet.has(c)) continue;
-      const rawH = String((hdrRow[c] !== undefined && String(hdrRow[c]).trim() !== "") ? hdrRow[c] : (primaryRow[c] ?? "")).trim();
-      if (!rawH) continue;
+      let rawH = "";
+      if (headerRowIdx >= 0) {
+        for (let hr = leafHdrIdx; hr >= headerRowIdx; hr--) {
+          const txt = String((rows2D[hr] || [])[c] ?? "").trim();
+          if (txt !== "") { rawH = txt; break; }
+        }
+      } else {
+        rawH = `ECU_${indexToColLetters(c)}`;
+      }
+      if (headerRowIdx >= 0 && !rawH) continue;
       const clH = cleanHeaderCell(rawH);
-      if (NON_ECU_HDR_KEYWORDS.some((kw) => clH.includes(kw))) continue;
+      if (headerRowIdx >= 0 && NON_ECU_HDR_KEYWORDS.some((kw) => clH.includes(kw))) continue;
 
-      if (/^ECU\s*[:：]\s*[A-Za-z0-9_]+$/i.test(rawH)) {
+      if (headerRowIdx >= 0 && /^ECU\s*[:：]\s*[A-Za-z0-9_]+$/i.test(rawH)) {
         const nodeName = dbcNode(rawH.replace(/^ECU\s*[:：]\s*/i, ""));
         candidates.push({ colIdx: c, nodeName, confirmed: true });
         confirmedCols.push(c);
@@ -3421,7 +3732,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       }
 
       const sampledVals = [];
-      for (let r = dataStartRow; r < Math.min(rows2D.length, dataStartRow + 150); r++) {
+      for (let r = dataStartRow; r < Math.min(rows2D.length, dataStartRow + 180); r++) {
         const row = rows2D[r];
         if (row && c < row.length) {
           const v = String(row[c] ?? "").trim().toUpperCase();
@@ -3429,10 +3740,11 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         }
       }
       const strippedHeader = rawH.replace(/[（(][^()（）]*[\u4e00-\u9fff]+[^()（）]*[)）]/g, "").trim();
-      if (sampledVals.length >= 1 && sampledVals.every((v) => VALID_SR_MARKS.has(v))) {
+      const minSamples = headerRowIdx >= 0 ? 1 : 2;
+      if (sampledVals.length >= minSamples && sampledVals.every((v) => VALID_SR_MARKS.has(v))) {
         candidates.push({ colIdx: c, nodeName: dbcNode(strippedHeader || rawH), confirmed: true });
         confirmedCols.push(c);
-      } else if (sampledVals.length === 0 && strippedHeader && /^[A-Za-z0-9_\s-]+$/.test(strippedHeader)) {
+      } else if (headerRowIdx >= 0 && sampledVals.length === 0 && strippedHeader && /^[A-Za-z0-9_\s-]+$/.test(strippedHeader)) {
         candidates.push({ colIdx: c, nodeName: dbcNode(strippedHeader), confirmed: false });
       }
     }
@@ -3446,14 +3758,309 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       .sort((a, b) => a.colIdx - b.colIdx);
   }
 
-  function sniffSheetSchema(rows2D) {
+  // Stage 2 & 3 辅助：对所有列做全样本实例层画像 (Instance-level Column Profiling)
+  function profileSheetColumns(workRows, dataStartRow, strikeRows, maxCols) {
+    const msgAnchorRows = new Set();
+    const sigDetailRows = new Set();
+
+    for (let r = dataStartRow; r < workRows.length; r++) {
+      if (strikeRows.has(r)) continue;
+      const row = workRows[r] || [];
+      const nonEmptyIdx = [];
+      let hasHexId = false;
+      let numCount = 0;
+      for (let c = 0; c < row.length; c++) {
+        const v = String(row[c] ?? "").trim();
+        if (!v) continue;
+        nonEmptyIdx.push(c);
+        if (c < 10 && isCanHexIdToken(v) && !/^0x(?:0|ff|ffff)$/i.test(v)) hasHexId = true;
+        if (/^[+-]?\d+(?:\.\d+)?$/.test(v)) numCount++;
+      }
+      if (nonEmptyIdx.length === 0) continue;
+      if (nonEmptyIdx.length <= 2 && isSheetNoteParagraph(row[nonEmptyIdx[0]])) continue;
+
+      if (hasHexId && numCount <= 3 && nonEmptyIdx.filter((idx) => idx < 25).length <= 8) {
+        msgAnchorRows.add(r);
+      } else if (numCount >= 3 || nonEmptyIdx.length >= 5) {
+        sigDetailRows.add(r);
+        if (hasHexId) msgAnchorRows.add(r); // 扁平表同行含报文与信号
+      }
+    }
+
+    const profiles = [];
+    for (let c = 0; c < maxCols; c++) {
+      let nonEmpty = 0, msgHits = 0, sigHits = 0;
+      let hexIdHits = 0, msgTypeHits = 0, frameTypeHits = 0, sendTypeHits = 0;
+      let byteOrderHits = 0, explicitDataTypeHits = 0, muxHits = 0, srHits = 0;
+      let bitRangeHits = 0, byteDotBitHits = 0, valDescHits = 0, unitHits = 0;
+      let cIdentHits = 0, cnTextHits = 0, hexLitHits = 0, hexRangeHits = 0;
+      let numHits = 0, intHits = 0, negHits = 0, floatDecHits = 0;
+      let dlcHits = 0, cycleHits = 0, byte0Hits = 0, byte1Hits = 0, bitGlobalHits = 0, sigLenHits = 0, pow2Hits = 0;
+      let hasZero = false, hasGe8 = false, plusCount = 0, minusCount = 0, minusMsgHits = 0, minusSigHits = 0;
+      const nums = [];
+      const distinctVals = new Set();
+
+      for (let r = dataStartRow; r < workRows.length; r++) {
+        if (strikeRows.has(r)) continue;
+        const row = workRows[r] || [];
+        const raw = String(row[c] ?? "").trim();
+        if (!raw) continue;
+        if (raw === "-") {
+          minusCount++;
+          if (msgAnchorRows.has(r)) minusMsgHits++;
+          if (sigDetailRows.has(r)) minusSigHits++;
+          continue;
+        }
+        if (raw === "+") plusCount++;
+        if (NON_SR_PLACEHOLDERS.has(raw.toUpperCase())) continue;
+
+        nonEmpty++;
+        if (msgAnchorRows.has(r)) msgHits++;
+        if (sigDetailRows.has(r)) sigHits++;
+
+        const lower = raw.toLowerCase();
+        const compact = lower.replace(/[\s_-]+/g, "");
+        distinctVals.add(lower);
+
+        if (VALID_SR_MARKS.has(raw.toUpperCase())) srHits++;
+        if (isCanHexIdToken(raw) && !/^0x0+$/i.test(raw)) hexIdHits++;
+        if (["normal", "nm", "diag", "app", "application", "常规", "网络管理", "诊断", "uds"].includes(compact)) msgTypeHits++;
+        if (["standard", "extended", "std", "ext", "标准", "扩展", "标准帧", "扩展帧"].includes(compact)) frameTypeHits++;
+        if (["cycle", "cyclic", "periodic", "fixedperiodic", "event", "spontaneous", "ifactive", "ce", "ca", "周期", "事件"].includes(compact)) sendTypeHits++;
+        if (["intel", "motorola", "motorolalsb", "motorolamsb", "lsb", "msb", "littleendian", "bigendian"].includes(compact)) byteOrderHits++;
+        if (["unsigned", "signed", "uint", "int", "u8", "s8", "u16", "s16", "u32", "s32", "float", "ieeefloat", "double", "ieeedouble", "无符号", "有符号", "浮点"].includes(compact)) explicitDataTypeHits++;
+        if (muxMarker.test(raw)) muxHits++;
+        if (/^\d+\s*[-~]\s*\d+(?:[\s,;/]+\d+\s*[-~]\s*\d+)*$/.test(raw)) bitRangeHits++;
+        if (/^(?:byte\s*|b)\d+\s*[.:]?\s*(?:bit\s*|b)\d+$/i.test(raw) || /^\d+\.[0-7]$/.test(raw)) byteDotBitHits++;
+        if (/(?:^|[\s,;，；\n])=?\s*(?:-?\d+|0x[0-9a-fA-F]+|bit\s*\d+)\s*[:：=]\s*[^\s\d]/.test(raw)) valDescHits++;
+        if (COMMON_AUTO_UNITS.has(lower) || COMMON_AUTO_UNITS.has(raw)) unitHits++;
+        if (/^0x[0-9a-fA-F]+$/i.test(raw)) hexLitHits++;
+        if (/^0x[0-9a-fA-F]+\s*[-~]\s*0x[0-9a-fA-F]+$/i.test(raw)) { hexLitHits++; hexRangeHits++; }
+
+        if (/^[A-Za-z_][A-Za-z0-9_\s]{1,46}$/.test(raw) && !CLOSED_KEYWORD_SET.has(compact) && !/^0x[0-9a-f]+$/i.test(raw)) {
+          cIdentHits++;
+        }
+        if (/[\u4e00-\u9fff]/.test(raw)) cnTextHits++;
+
+        let numVal = NaN;
+        if (/^0x[0-9a-fA-F]+$/i.test(raw)) numVal = parseInt(raw, 16);
+        else if (/^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw)) numVal = Number(raw);
+
+        if (Number.isFinite(numVal)) {
+          numHits++;
+          nums.push(numVal);
+          if (numVal < 0) negHits++;
+          if (/\.\d+/.test(raw) && !Number.isInteger(numVal)) floatDecHits++;
+          if (Number.isInteger(numVal)) {
+            intHits++;
+            if (numVal === 0) hasZero = true;
+            if (numVal >= 8) hasGe8 = true;
+            if (numVal >= 0 && numVal <= 8 || [12, 16, 20, 24, 32, 48, 64].includes(numVal)) dlcHits++;
+            if (COMMON_CYCLES_SET.has(numVal)) cycleHits++;
+            if (numVal >= 0 && numVal <= 7) byte0Hits++;
+            if (numVal >= 1 && numVal <= 8) byte1Hits++;
+            if (numVal >= 0 && numVal <= 63) bitGlobalHits++;
+            if (numVal >= 0 && numVal <= 64 && (numVal === 0 || COMMON_BITLENS_SET.has(numVal) || numVal <= 32)) sigLenHits++;
+            if (POW2_MINUS_1_SET.has(numVal)) pow2Hits++;
+          }
+        }
+      }
+
+      // 顺序无关的两阶段 "-" 判定：仅当同列存在 "+" 时，"-" 才视作有符号标记；否则一律视作空白占位符
+      const hasPlusSign = plusCount > 0;
+      let dataTypeHits = explicitDataTypeHits + plusCount;
+      if (hasPlusSign && minusCount > 0) {
+        nonEmpty += minusCount;
+        msgHits += minusMsgHits;
+        sigHits += minusSigHits;
+        distinctVals.add("-");
+        dataTypeHits += minusCount;
+      }
+      const minusOnlyPlaceholder = minusCount > 0 && !hasPlusSign;
+      const denom = Math.max(1, nonEmpty);
+      profiles.push({
+        colIdx: c,
+        nonEmpty,
+        msgHits,
+        sigHits,
+        distinctCount: distinctVals.size,
+        isMsgLevelSparse: msgHits > 0 && sigHits === 0,
+        hexIdRate: hexIdHits / denom,
+        msgTypeRate: msgTypeHits / denom,
+        frameTypeRate: frameTypeHits / denom,
+        sendTypeRate: sendTypeHits / denom,
+        byteOrderRate: byteOrderHits / denom,
+        dataTypeRate: dataTypeHits / denom,
+        muxRate: muxHits / denom,
+        srRate: srHits / denom,
+        bitRangeRate: bitRangeHits / denom,
+        byteDotBitRate: byteDotBitHits / denom,
+        valDescRate: valDescHits / denom,
+        unitRate: unitHits / denom,
+        cIdentRate: cIdentHits / denom,
+        cnTextRate: cnTextHits / denom,
+        hexLitRate: hexLitHits / denom,
+        hexRangeRate: hexRangeHits / denom,
+        numRate: numHits / denom,
+        intRate: intHits / denom,
+        negRate: negHits / denom,
+        floatDecRate: floatDecHits / denom,
+        dlcRate: dlcHits / denom,
+        cycleRate: cycleHits / denom,
+        byte0Rate: byte0Hits / denom,
+        byte1Rate: byte1Hits / denom,
+        bitGlobalRate: bitGlobalHits / denom,
+        sigLenRate: sigLenHits / denom,
+        pow2Rate: pow2Hits / denom,
+        hasZero,
+        hasGe8,
+        hasPlusSign,
+        minusOnlyPlaceholder,
+        minNum: nums.length ? Math.min(...nums) : NaN,
+        maxNum: nums.length ? Math.max(...nums) : NaN
+      });
+    }
+    return { profiles, msgAnchorRows, sigDetailRows };
+  }
+
+  // 计算单列数据指纹与目标标准字段的兼容得分 (0.0 ~ 1.0)
+  function scoreColumnDataForField(p, fieldKey) {
+    if (!p || p.nonEmpty === 0) return 0;
+    switch (fieldKey) {
+      case "canId":
+        return (p.hexIdRate >= 0.5 && p.hexRangeRate === 0 && !(p.hexLitRate > 0.7 && p.maxNum <= 255 && p.sigHits > p.msgHits * 2))
+          ? Math.min(1, p.hexIdRate * 0.85 + (p.isMsgLevelSparse ? 0.2 : 0.05))
+          : 0;
+      case "msgType":
+        return p.msgTypeRate >= 0.5 ? p.msgTypeRate : 0;
+      case "frameType":
+        return p.frameTypeRate >= 0.5 ? p.frameTypeRate : 0;
+      case "sendType":
+        return p.sendTypeRate >= 0.5 ? (p.sendTypeRate * (p.isMsgLevelSparse ? 1.0 : 0.7)) : 0;
+      case "msgFormat":
+        return p.byteOrderRate >= 0.5 ? p.byteOrderRate : 0;
+      case "signed":
+        return p.dataTypeRate >= 0.5 ? p.dataTypeRate : 0;
+      case "mux":
+        return (p.muxRate >= 0.4 && p.srRate < 0.5) ? p.muxRate : 0;
+      case "unit":
+        return p.unitRate >= 0.35 ? Math.min(1, p.unitRate + 0.2) : 0;
+      case "valDesc":
+        return p.valDescRate >= 0.25 ? Math.min(1, p.valDescRate + 0.3) : 0;
+      case "dlc":
+        return (p.intRate >= 0.9 && p.dlcRate >= 0.85 && p.minNum >= 0 && p.maxNum <= 64 && (p.isMsgLevelSparse || p.distinctCount <= 3))
+          ? (0.75 + (p.isMsgLevelSparse ? 0.2 : 0))
+          : 0;
+      case "cycleTime":
+        return (p.numRate >= 0.85 && p.cycleRate >= 0.65 && p.maxNum >= 10 && (p.isMsgLevelSparse || p.distinctCount <= 6))
+          ? (0.75 + (p.isMsgLevelSparse ? 0.2 : 0))
+          : 0;
+      case "startByte":
+        return (p.intRate >= 0.9 && p.hexLitRate === 0 && p.sigHits > 0 && p.minNum >= 0 && p.maxNum <= 8 && (p.byte0Rate >= 0.9 || p.byte1Rate >= 0.9))
+          ? 0.78
+          : 0;
+      case "startBit":
+        if (p.bitRangeRate >= 0.4 || p.byteDotBitRate >= 0.4) return 0.95;
+        return (p.intRate >= 0.85 && p.hexLitRate === 0 && p.sigHits > 0 && p.minNum >= 0 && p.maxNum <= 511 && p.bitGlobalRate >= 0.85)
+          ? (p.hasGe8 ? 0.88 : 0.65)
+          : 0;
+      case "sigLength":
+        return (p.intRate >= 0.85 && p.hexLitRate === 0 && p.sigHits > 0 && p.minNum >= 0 && p.maxNum <= 64 && p.sigLenRate >= 0.85 && !p.isMsgLevelSparse)
+          ? 0.84
+          : 0;
+      case "factor":
+        return (p.numRate >= 0.85 && p.hexLitRate === 0 && p.sigHits > 0 && p.minNum > 0 && (p.floatDecRate > 0 || p.maxNum <= 1000))
+          ? (0.68 + (p.floatDecRate > 0 ? 0.2 : 0))
+          : 0;
+      case "offset":
+        return (p.numRate >= 0.85 && p.hexLitRate === 0 && p.sigHits > 0 && (p.negRate > 0 || p.maxNum === 0 || p.minNum <= 0))
+          ? (0.65 + (p.negRate > 0 ? 0.22 : 0))
+          : 0;
+      case "min":
+      case "max":
+        return (p.numRate >= 0.8 && p.hexLitRate < 0.2 && p.sigHits > 0) ? 0.68 : 0;
+      case "rawMin":
+      case "rawMax":
+        return (p.sigHits > 0 && (p.hexLitRate >= 0.4 || (p.intRate >= 0.9 && p.minNum >= 0 && p.pow2Rate >= 0.4))) ? 0.75 : 0;
+      case "initVal":
+        return (p.sigHits > 0 && (p.hexLitRate >= 0.4 || p.numRate >= 0.8) && p.hexRangeRate === 0) ? 0.65 : 0;
+      case "invalidVal":
+        return (p.sigHits > 0 && (p.hexRangeRate > 0.1 || p.hexLitRate >= 0.5)) ? (0.65 + (p.hexRangeRate > 0.1 ? 0.25 : 0)) : 0;
+      case "sigName":
+        return (p.sigHits > 0 && !p.isMsgLevelSparse && p.numRate < 0.15 && p.srRate < 0.3 && (p.cIdentRate >= 0.4 || (p.cnTextRate > 0 && p.valDescRate < 0.2)))
+          ? (0.65 + p.cIdentRate * 0.3)
+          : 0;
+      case "msgName":
+        return (p.msgHits > 0 && p.numRate < 0.15 && p.hexIdRate < 0.2 && p.srRate < 0.3 && (p.isMsgLevelSparse || p.distinctCount <= Math.max(2, p.nonEmpty / 2)))
+          ? (0.65 + (p.isMsgLevelSparse ? 0.25 : 0))
+          : 0;
+      case "sigDesc":
+      case "comment":
+      case "msgDesc":
+        return (p.cnTextRate >= 0.25 && p.valDescRate < 0.35 && p.numRate < 0.2) ? 0.62 : 0;
+      default:
+        return 0;
+    }
+  }
+
+  // 评估候选 (startBitCol, sigLenCol) 在同一报文分组内的 64-Bit 位排布物理合法性
+  function evaluateBitLayoutPhysics(workRows, dataStartRow, strikeRows, canIdCol, msgNameCol, bitCol, lenCol, fmtCol) {
+    let totalSigs = 0;
+    let validFits = 0;
+    let collisionSigs = 0;
+    let curBits = new Set();
+
+    for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 200); r++) {
+      if (strikeRows.has(r)) continue;
+      const row = workRows[r] || [];
+      const idStr = canIdCol !== undefined ? String(row[canIdCol] ?? "").trim() : "";
+      const mStr = msgNameCol !== undefined ? String(row[msgNameCol] ?? "").trim() : "";
+      const bStr = String(row[bitCol] ?? "").trim();
+      const lStr = String(row[lenCol] ?? "").trim();
+
+      if ((idStr || mStr) && (!bStr && !lStr)) {
+        curBits = new Set();
+        continue;
+      }
+      if (!bStr || !lStr) continue;
+      const lNum = Number(lStr);
+      if (!Number.isFinite(lNum) || lNum < 0 || lNum > 64) continue;
+      if (lNum === 0) continue; // 保留位
+      const fmt = fmtCol !== undefined ? toCanonicalFormat(row[fmtCol], "Intel") : "Intel";
+      const sb = parseBitPositionCell(bStr, fmt, "");
+      if (!Number.isFinite(sb) || sb < 0 || sb >= 512) continue;
+
+      totalSigs++;
+      const occ = getOccupiedBits(sb, lNum, fmt);
+      const inBounds = occ.bits.every((b) => b >= 0 && b < 64);
+      const hasOverlap = occ.bits.some((b) => curBits.has(b));
+      if (inBounds && !hasOverlap) validFits++;
+      if (hasOverlap) collisionSigs++;
+      occ.bits.forEach((b) => curBits.add(b));
+    }
+    if (totalSigs === 0) return { totalSigs: 0, fitRate: 0, collisionRate: 1 };
+    return { totalSigs, fitRate: validFits / totalSigs, collisionRate: collisionSigs / totalSigs };
+  }
+
+  // Stage 1~3 主入口：深层表头定位 + 列画像 + 跨列物理方程联立求解器
+  function sniffSheetSchema(sheetInput) {
+    const rows2D = Array.isArray(sheetInput) ? sheetInput : (sheetInput?.rows || []);
+    const merges = Array.isArray(sheetInput) ? [] : (sheetInput?.merges || []);
+    const strikeRows = (!Array.isArray(sheetInput) && sheetInput?.strikeRows instanceof Set) ? sheetInput.strikeRows : new Set();
+
     if (!Array.isArray(rows2D) || rows2D.length === 0) return null;
+
+    const { workRows, horizMergeMap } = preparePhysicalGrid(rows2D, merges);
+    const autoCorrections = [];
+    const colSources = {}; // key -> 'both' | 'header' | 'data'
+
+    // 1. 深度表头扫描（扩展至前 80 行，彻底突破原 16 行封面/修订历史上限）
     let bestRow = -1;
     let bestMap = {};
     let bestScore = 0;
 
-    for (let r = 0; r < Math.min(16, rows2D.length); r++) {
-      const row = rows2D[r] || [];
+    for (let r = 0; r < Math.min(80, workRows.length); r++) {
+      const row = workRows[r] || [];
       const tempMap = {};
       let score = 0;
       row.forEach((cell, cIdx) => {
@@ -3466,70 +4073,366 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       });
       const hasCoreIdentity = tempMap.sigName !== undefined || tempMap.msgName !== undefined;
       const hasCoreMetric = tempMap.canId !== undefined || tempMap.startBit !== undefined || tempMap.sigLength !== undefined;
-      if (score >= 4 && hasCoreIdentity && hasCoreMetric && score > bestScore) {
+      if (score >= 3 && (hasCoreIdentity || hasCoreMetric) && score > bestScore) {
         bestScore = score;
         bestRow = r;
         bestMap = tempMap;
       }
     }
 
-    if (bestRow === -1) return null;
-
-    let dataStartRow = bestRow + 1;
+    let dataStartRow = 0;
     let hasDualHeader = false;
+    let headerRowCount = 0;
 
-    // 探测紧邻下一行是否为英文技术副表头
-    if (bestRow + 1 < rows2D.length) {
-      const subRow = rows2D[bestRow + 1] || [];
-      const subMap = {};
-      let subMatches = 0;
-      let ecuTagCount = 0;
-      subRow.forEach((cell, cIdx) => {
-        const rawStr = String(cell ?? "").trim();
-        const cleaned = cleanHeaderCell(rawStr);
-        const key = matchSchemaFieldForHeader(cleaned);
-        if (key) {
-          subMatches++;
-          if (subMap[key] === undefined) subMap[key] = cIdx;
-        }
-        if (/^ECU\s*[:：]\s*[A-Za-z0-9_]+$/i.test(rawStr)) ecuTagCount++;
-      });
-
-      const subCanCell = bestMap.canId !== undefined ? String(subRow[bestMap.canId] ?? "").trim() : "";
-      const looksLikeDataId = /^(?:0x)?[0-9a-f]{2,8}h?$/i.test(subCanCell) && !/^msgid$/i.test(subCanCell);
-
-      if ((subMatches >= 4 || ecuTagCount >= 2) && !looksLikeDataId) {
-        hasDualHeader = true;
-        dataStartRow = bestRow + 2;
-        // 解除双行表头合并单元格组名（如第1行 "Receiver" 遮挡第2行 "ECU:IC"）
+    if (bestRow !== -1) {
+      dataStartRow = bestRow + 1;
+      headerRowCount = 1;
+      // 探测紧邻下 1~2 行是否为技术副表头
+      for (let subOffset = 1; subOffset <= 2; subOffset++) {
+        if (bestRow + subOffset >= workRows.length) break;
+        const subRow = workRows[bestRow + subOffset] || [];
+        const subMap = {};
+        let subMatches = 0;
+        let ecuTagCount = 0;
         subRow.forEach((cell, cIdx) => {
-          if (/^ECU\s*[:：]/i.test(String(cell ?? "").trim()) && bestMap.rxNode === cIdx) {
-            delete bestMap.rxNode;
+          const rawStr = String(cell ?? "").trim();
+          const cleaned = cleanHeaderCell(rawStr);
+          const key = matchSchemaFieldForHeader(cleaned);
+          if (key) {
+            subMatches++;
+            if (subMap[key] === undefined) subMap[key] = cIdx;
           }
+          if (/^ECU\s*[:：]\s*[A-Za-z0-9_]+$/i.test(rawStr)) ecuTagCount++;
         });
-        for (const [k, v] of Object.entries(subMap)) {
-          if (bestMap[k] === undefined) bestMap[k] = v;
+        const subCanCell = bestMap.canId !== undefined ? String(subRow[bestMap.canId] ?? "").trim() : "";
+        const looksLikeDataId = isCanHexIdToken(subCanCell) && !/^msgid$/i.test(subCanCell);
+        if ((subMatches >= 3 || ecuTagCount >= 2) && !looksLikeDataId) {
+          hasDualHeader = true;
+          headerRowCount = subOffset + 1;
+          dataStartRow = bestRow + subOffset + 1;
+          subRow.forEach((cell, cIdx) => {
+            if (/^ECU\s*[:：]/i.test(String(cell ?? "").trim()) && bestMap.rxNode === cIdx) {
+              delete bestMap.rxNode;
+            }
+          });
+          for (const [k, v] of Object.entries(subMap)) {
+            if (bestMap[k] === undefined) bestMap[k] = v;
+          }
+        } else {
+          break;
         }
+      }
+    } else {
+      // 无表头 / 表头全损毁兜底模式：寻找首个结构化数据行起点
+      let firstDataRow = -1;
+      for (let r = 0; r < Math.min(80, workRows.length); r++) {
+        const row = workRows[r] || [];
+        let nonEmpty = 0, hasHex = false, numCnt = 0;
+        for (let c = 0; c < row.length; c++) {
+          const v = String(row[c] ?? "").trim();
+          if (!v) continue;
+          nonEmpty++;
+          if (isCanHexIdToken(v)) hasHex = true;
+          if (/^[+-]?\d+(?:\.\d+)?$/.test(v)) numCnt++;
+        }
+        if ((hasHex && nonEmpty >= 3) || (numCnt >= 4 && nonEmpty >= 6)) {
+          firstDataRow = r;
+          break;
+        }
+      }
+      if (firstDataRow === -1) return null;
+      dataStartRow = firstDataRow;
+    }
+
+    if (bestRow >= 0) {
+      propagateHeaderVerticalMerges(workRows, merges, bestRow, dataStartRow);
+    }
+
+    // 2. 全列实例层特征画像
+    let maxCols = 0;
+    for (let r = 0; r < workRows.length; r++) {
+      if (workRows[r] && workRows[r].length > maxCols) maxCols = workRows[r].length;
+    }
+    if (maxCols === 0) return null;
+
+    const { profiles } = profileSheetColumns(workRows, dataStartRow, strikeRows, maxCols);
+
+    // 3. 合并单元格/排版偏移自动对齐（表头在 c 列但 c 列无数据，相邻 c+1 列无表头且数据指纹高度吻合）
+    const usedCols = new Set(Object.values(bestMap));
+    for (const [key, cIdx] of Object.entries(bestMap)) {
+      const p = profiles[cIdx];
+      if (p && p.nonEmpty === 0) {
+        const mergeSpan = bestRow >= 0 ? horizMergeMap.get(`${bestRow}:${cIdx}`) : null;
+        const maxProbeCol = mergeSpan ? Math.min(maxCols - 1, mergeSpan.c2) : Math.min(maxCols - 1, cIdx + 1);
+        for (let nextC = cIdx + 1; nextC <= maxProbeCol; nextC++) {
+          if (usedCols.has(nextC)) continue;
+          const nextHdr = bestRow >= 0 ? cleanHeaderCell((workRows[bestRow] || [])[nextC]) : "";
+          const nextMatchedKey = matchSchemaFieldForHeader(nextHdr);
+          const compat = scoreColumnDataForField(profiles[nextC], key);
+          if ((!nextMatchedKey || nextMatchedKey === key) && profiles[nextC].nonEmpty > 0 && compat >= 0.5) {
+            usedCols.delete(cIdx);
+            bestMap[key] = nextC;
+            usedCols.add(nextC);
+            colSources[key] = "data";
+            autoCorrections.push(`合并/错格列自动对齐：「${SCHEMA_LABEL_MAP[key] || key}」表头在 ${indexToColLetters(cIdx)} 列(空)，已绑定至实测数据列 ${indexToColLetters(nextC)} 列`);
+            break;
+          }
+        }
+      } else if (p && p.nonEmpty > 0) {
+        colSources[key] = scoreColumnDataForField(p, key) >= 0.4 ? "both" : "header";
+      } else {
+        colSources[key] = "header";
       }
     }
 
-    let ecuCols = sniffEcuMatrixColumns(rows2D, bestRow, hasDualHeader, dataStartRow, new Set(Object.values(bestMap)));
+    // 4. 先锁定高确定性 ECU 收发节点矩阵列，避免无表头/弱表头推断误抢 S/R 节点列
+    let ecuCols = sniffEcuMatrixColumns(workRows, bestRow, hasDualHeader, dataStartRow, new Set(Object.values(bestMap)));
     if (ecuCols.length > 0 && bestMap.rxNode !== undefined) {
       const minE = ecuCols[0].colIdx;
       const maxE = ecuCols[ecuCols.length - 1].colIdx;
       if (bestMap.rxNode >= minE && bestMap.rxNode <= maxE) {
         delete bestMap.rxNode;
-        ecuCols = sniffEcuMatrixColumns(rows2D, bestRow, hasDualHeader, dataStartRow, new Set(Object.values(bestMap)));
+        ecuCols = sniffEcuMatrixColumns(workRows, bestRow, hasDualHeader, dataStartRow, new Set(Object.values(bestMap)));
+      }
+    }
+    const ecuColSet = new Set(ecuCols.map((e) => e.colIdx));
+
+    // 5. 对表头缺失或未命中的核心列，联合数据指纹与物理方程推断绑定
+    const inferableKeys = [
+      "canId", "msgFormat", "signed", "msgType", "frameType", "sendType", "unit", "valDesc",
+      "dlc", "cycleTime", "msgName", "sigName", "startBit", "sigLength", "factor", "offset", "min", "max"
+    ];
+    const currentUsedCols = () => new Set([...Object.values(bestMap), ...ecuColSet]);
+
+    // 5A. 强指纹单列推断（优先锁定 sigName 再推断 msgName，并施加行稀疏度与相对列序正交约束，杜绝无表头时 msgName 误抢 sigName）
+    for (const key of ["canId", "msgFormat", "signed", "msgType", "frameType", "sendType", "unit", "valDesc", "dlc", "cycleTime", "sigName", "msgName"]) {
+      if (bestMap[key] !== undefined) continue;
+      const blocked = currentUsedCols();
+      let bestC = -1;
+      let bestS = 0;
+      for (let c = 0; c < maxCols; c++) {
+        if (blocked.has(c)) continue;
+        if (bestRow >= 0) {
+          const rawHdr = cleanHeaderCell((workRows[bestRow] || [])[c]);
+          if (NON_ECU_HDR_KEYWORDS.some((kw) => rawHdr.includes(kw))) continue;
+        }
+        if (key === "msgName") {
+          const pCand = profiles[c];
+          if (!pCand.isMsgLevelSparse && bestMap.sigName !== undefined && c > bestMap.sigName) continue;
+        }
+        const sc = scoreColumnDataForField(profiles[c], key);
+        const minThresh = bestRow === -1 ? 0.65 : 0.78;
+        if (sc >= minThresh && sc > bestS) {
+          bestS = sc;
+          bestC = c;
+        }
+      }
+      if (bestC !== -1) {
+        bestMap[key] = bestC;
+        colSources[key] = "data";
+        if (bestRow >= 0) {
+          autoCorrections.push(`数据指纹补全映射：${indexToColLetters(bestC)} 列自动识别为「${SCHEMA_LABEL_MAP[key] || key}」`);
+        }
       }
     }
 
-    // 检测 CAN ID 列是否为裸十六进制格式、初始值是否为物理量、起始位是否为位段区间
+    // 5B. 64-Bit 帧位排布方程联立求解 (startBit, sigLength) — 仅当表头未绑定其中之一或两者时启用
+    if (bestMap.startBit === undefined || bestMap.sigLength === undefined) {
+      const blocked = currentUsedCols();
+      if (bestMap.startBit !== undefined) blocked.delete(bestMap.startBit);
+      if (bestMap.sigLength !== undefined) blocked.delete(bestMap.sigLength);
+
+      const candBits = bestMap.startBit !== undefined
+        ? [bestMap.startBit]
+        : profiles.filter((p) => !blocked.has(p.colIdx) && scoreColumnDataForField(p, "startBit") >= 0.6).map((p) => p.colIdx);
+      const candLens = bestMap.sigLength !== undefined
+        ? [bestMap.sigLength]
+        : profiles.filter((p) => !blocked.has(p.colIdx) && scoreColumnDataForField(p, "sigLength") >= 0.6).map((p) => p.colIdx);
+
+      let bestPair = null;
+      let bestPairScore = -1;
+      for (const bCol of candBits) {
+        for (const lCol of candLens) {
+          if (bCol === lCol) continue;
+          const phys = evaluateBitLayoutPhysics(workRows, dataStartRow, strikeRows, bestMap.canId, bestMap.msgName, bCol, lCol, bestMap.msgFormat);
+          if (phys.totalSigs >= 2 && phys.fitRate >= 0.75) {
+            const pairScore = phys.fitRate * 2 - phys.collisionRate + scoreColumnDataForField(profiles[bCol], "startBit") * 0.5 + scoreColumnDataForField(profiles[lCol], "sigLength") * 0.5;
+            if (pairScore > bestPairScore) {
+              bestPairScore = pairScore;
+              bestPair = { bCol, lCol };
+            }
+          }
+        }
+      }
+      if (bestPair) {
+        if (bestMap.startBit === undefined) {
+          bestMap.startBit = bestPair.bCol;
+          colSources.startBit = "data";
+          if (bestRow >= 0) autoCorrections.push(`64-Bit位图方程推断：${indexToColLetters(bestPair.bCol)} 列识别为「起始位」`);
+        }
+        if (bestMap.sigLength === undefined) {
+          bestMap.sigLength = bestPair.lCol;
+          colSources.sigLength = "data";
+          if (bestRow >= 0) autoCorrections.push(`64-Bit位图方程推断：${indexToColLetters(bestPair.lCol)} 列识别为「信号长度(Bit)」`);
+        }
+      }
+    }
+
+    // 5C. 无表头模式下联立线性量纲约束推断 (factor, offset, min, max)
+    if (bestRow === -1 && bestMap.sigLength !== undefined) {
+      const blocked = currentUsedCols();
+      const numCols = profiles
+        .filter((p) => !blocked.has(p.colIdx) && p.sigHits >= 2 && p.numRate >= 0.85 && p.hexLitRate < 0.2)
+        .map((p) => p.colIdx);
+
+      // 寻找满足 factor > 0, min < max 且 (max - min) <= (2^len - 1)*factor*1.05 的相邻四元组 [factor, offset, min, max]
+      for (let i = 0; i + 3 < numCols.length; i++) {
+        const [cFac, cOff, cMin, cMax] = [numCols[i], numCols[i + 1], numCols[i + 2], numCols[i + 3]];
+        if (profiles[cFac].minNum <= 0) continue;
+        let validRows = 0, testedRows = 0;
+        for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 80); r++) {
+          const row = workRows[r] || [];
+          const len = Number(row[bestMap.sigLength]);
+          const fac = Number(row[cFac]);
+          const off = Number(row[cOff]);
+          const mn = Number(row[cMin]);
+          const mx = Number(row[cMax]);
+          if ([len, fac, off, mn, mx].every(Number.isFinite) && len > 0 && fac > 0) {
+            testedRows++;
+            const maxSpan = (Math.pow(2, len) - 1) * fac;
+            if (mx >= mn && mn >= off - maxSpan - 1e-4 && (mx - mn) <= maxSpan * 1.05 + 1e-4) validRows++;
+          }
+        }
+        if (testedRows >= 2 && validRows / testedRows >= 0.8) {
+          bestMap.factor = cFac; colSources.factor = "data";
+          bestMap.offset = cOff; colSources.offset = "data";
+          bestMap.min = cMin;    colSources.min = "data";
+          bestMap.max = cMax;    colSources.max = "data";
+          break;
+        }
+      }
+    }
+
+    // 6. 跨列物理一致性校验与“表头写反/语义背离”自动纠偏
+    // 6A. 检验「起始字节 (startByte)」与「起始位 (startBit)」是否颠倒或误标、1基字节(1~8)、字节内局部起始位(0~7)
+    let startByteIsOneBased = false;
+    let startBitIsByteLocal = false;
+
+    if (bestMap.startByte !== undefined && bestMap.startBit === undefined) {
+      const pByte = profiles[bestMap.startByte];
+      if (pByte && pByte.hasGe8 && pByte.maxNum > 8 && pByte.bitGlobalRate >= 0.85) {
+        bestMap.startBit = bestMap.startByte;
+        delete bestMap.startByte;
+        colSources.startBit = "data";
+        autoCorrections.push(`物理域自动纠偏：原表 ${indexToColLetters(bestMap.startBit)} 列标题为「起始字节」，但数值分布(${pByte.minNum}~${pByte.maxNum})实为全局「起始位」，已自动纠正`);
+      }
+    } else if (bestMap.startByte !== undefined && bestMap.startBit !== undefined) {
+      let normalFloorHits = 0, swappedFloorHits = 0, oneBasedFloorHits = 0, pairSamples = 0;
+      const distinctBytesGe1 = new Set();
+      let byteLocalBitHits = 0, byteGe1Samples = 0;
+
+      for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 150); r++) {
+        if (strikeRows.has(r)) continue;
+        const row = workRows[r] || [];
+        const bVal = Number(String(row[bestMap.startByte] ?? "").trim());
+        const bitRaw = String(row[bestMap.startBit] ?? "").trim();
+        const bitVal = /^\d+$/.test(bitRaw) ? Number(bitRaw) : NaN;
+        if (Number.isFinite(bVal) && Number.isFinite(bitVal)) {
+          pairSamples++;
+          if (Math.floor(bitVal / 8) === bVal) normalFloorHits++;
+          if (Math.floor(bitVal / 8) + 1 === bVal) oneBasedFloorHits++;
+          if (Math.floor(bVal / 8) === bitVal && bVal >= 8) swappedFloorHits++;
+        }
+      }
+
+      if (pairSamples >= 3 && swappedFloorHits / pairSamples >= 0.7 && normalFloorHits / pairSamples < 0.25) {
+        const tmp = bestMap.startByte;
+        bestMap.startByte = bestMap.startBit;
+        bestMap.startBit = tmp;
+        colSources.startByte = "data";
+        colSources.startBit = "data";
+        autoCorrections.push(`跨列物理方程纠偏：原表「起始字节」与「起始位」两列数值颠倒(${indexToColLetters(bestMap.startBit)}列⇄${indexToColLetters(bestMap.startByte)}列)，已按 Byte=⌊Bit/8⌋ 自动互换纠正`);
+      } else {
+        const pByte = profiles[bestMap.startByte];
+        const pBit = profiles[bestMap.startBit];
+        if (pairSamples >= 3 && oneBasedFloorHits / pairSamples >= 0.75 && !pByte.hasZero) {
+          startByteIsOneBased = true;
+          autoCorrections.push(`字节基准归一：检测到「起始字节」列采用 1~8 编号，入模时已自动减 1 归一为 0~7 基准`);
+        } else if (pByte && pBit && !pByte.hasZero && pByte.minNum === 1 && pByte.maxNum <= 8 && pBit.maxNum <= 7) {
+          startByteIsOneBased = true;
+          autoCorrections.push(`字节基准归一：检测到「起始字节」列采用 1~8 编号，入模时已自动减 1 归一为 0~7 基准`);
+        }
+
+        // 检测是否为“字节内相对位 0~7”（即多个不同 Byte >= 1 的信号，其 StartBit 始终落在 0~7）
+        for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 150); r++) {
+          if (strikeRows.has(r)) continue;
+          const row = workRows[r] || [];
+          const rawB = Number(String(row[bestMap.startByte] ?? "").trim());
+          const bitRaw = String(row[bestMap.startBit] ?? "").trim();
+          const bitVal = /^\d+$/.test(bitRaw) ? Number(bitRaw) : NaN;
+          if (!Number.isFinite(rawB) || !Number.isFinite(bitVal)) continue;
+          const byte0 = startByteIsOneBased ? (rawB - 1) : rawB;
+          if (byte0 >= 1) {
+            distinctBytesGe1.add(byte0);
+            byteGe1Samples++;
+            if (bitVal >= 0 && bitVal <= 7) byteLocalBitHits++;
+          }
+        }
+        if (distinctBytesGe1.size >= 2 && byteGe1Samples >= 2 && (byteLocalBitHits / byteGe1Samples) >= 0.85 && !(pBit && pBit.hasGe8)) {
+          startBitIsByteLocal = true;
+          autoCorrections.push(`相对位自动折算：检测到「起始位」列填写的是字节内局部相对位(0~7)，已联立「起始字节」折算为全局起始位(Byte×8+Bit)`);
+        }
+      }
+    }
+
+    // 6B. 检验「物理最小/最大值 (min/max)」与「总线最小/最大值 (rawMin/rawMax)」是否被填反
+    if (bestMap.max !== undefined && bestMap.rawMax !== undefined) {
+      const pPhysMax = profiles[bestMap.max];
+      const pRawMax = profiles[bestMap.rawMax];
+      let normalEqHits = 0, swappedEqHits = 0, scaledSamples = 0;
+
+      for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 150); r++) {
+        if (strikeRows.has(r)) continue;
+        const row = workRows[r] || [];
+        const fac = bestMap.factor !== undefined ? Number(row[bestMap.factor]) : 1;
+        const off = bestMap.offset !== undefined ? Number(row[bestMap.offset]) : 0;
+        if (!Number.isFinite(fac) || fac <= 0 || (fac === 1 && off === 0)) continue;
+        const vPhys = parseHexOrDec(row[bestMap.max], NaN);
+        const vRaw = parseHexOrDec(row[bestMap.rawMax], NaN);
+        if (!Number.isFinite(vPhys) || !Number.isFinite(vRaw) || vPhys === vRaw) continue;
+        scaledSamples++;
+        const tol = Math.max(1e-3, Math.abs(fac) * 0.55);
+        if (Math.abs(vPhys - (vRaw * fac + off)) <= tol) normalEqHits++;
+        if (Math.abs(vRaw - (vPhys * fac + off)) <= tol) swappedEqHits++;
+      }
+
+      const hexVsDecSwapped = pPhysMax && pRawMax && pPhysMax.hexLitRate >= 0.6 && pRawMax.hexLitRate === 0 && (pRawMax.negRate > 0 || pRawMax.floatDecRate > 0 || scaledSamples >= 2);
+      if ((scaledSamples >= 2 && swappedEqHits / scaledSamples >= 0.75 && normalEqHits === 0) || (hexVsDecSwapped && normalEqHits === 0)) {
+        const tmpMax = bestMap.max; bestMap.max = bestMap.rawMax; bestMap.rawMax = tmpMax;
+        colSources.max = "data"; colSources.rawMax = "data";
+        if (bestMap.min !== undefined && bestMap.rawMin !== undefined) {
+          const tmpMin = bestMap.min; bestMap.min = bestMap.rawMin; bestMap.rawMin = tmpMin;
+          colSources.min = "data"; colSources.rawMin = "data";
+        }
+        autoCorrections.push(`线性量纲方程纠偏：检测到原表「物理极值」与「总线(Hex)极值」列数据填反，已按 Phys=Raw×Factor+Offset 自动互换还原`);
+      }
+    }
+
+    // 7. 严格非协议子表防误判护栏（杜绝 History / Legend / 故障分类 / CAN网络说明 被误识别为协议表）
+    const hasValidIdentity = bestMap.sigName !== undefined || bestMap.msgName !== undefined;
+    const hasValidMetric = bestMap.canId !== undefined || (bestMap.startBit !== undefined && bestMap.sigLength !== undefined);
+    if (!hasValidIdentity || !hasValidMetric) return null;
+    if (bestRow === -1 && (bestMap.startBit === undefined || bestMap.sigLength === undefined || bestMap.sigName === undefined)) {
+      return null;
+    }
+
+    // 8. 实测判定 CAN ID 裸十六进制、位段区间及初始值物理量/总线量属性
     let canIdColIsHex = false;
     if (bestMap.canId !== undefined) {
-      const idHdr = String((rows2D[bestRow] || [])[bestMap.canId] ?? "").toLowerCase();
+      const idHdr = bestRow >= 0 ? String((workRows[bestRow] || [])[bestMap.canId] ?? "").toLowerCase() : "";
       if (idHdr.includes("hex") || idHdr.includes("十六")) canIdColIsHex = true;
-      for (let r = dataStartRow; r < Math.min(rows2D.length, dataStartRow + 80); r++) {
-        const v = String((rows2D[r] || [])[bestMap.canId] ?? "").trim();
+      for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 100); r++) {
+        const v = String((workRows[r] || [])[bestMap.canId] ?? "").trim();
         if (v && !/^0x/i.test(v) && /^[0-9a-fA-F]+[hHxX]?$/.test(v)) {
           const coreV = v.replace(/[hHxX]$/i, "");
           if (/[a-fA-F]/.test(coreV) || coreV.length === 8 || /[hH]$/.test(v)) {
@@ -3541,61 +4444,118 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     }
 
     let hasBitRangeNotation = false;
-    let initIsPhysical = false;
-    if (bestMap.initVal !== undefined) {
-      const hTxt = String((rows2D[bestRow] || [])[bestMap.initVal] ?? "").toLowerCase();
-      if (hTxt.includes("physical") || hTxt.includes("phy") || hTxt.includes("物理")) initIsPhysical = true;
-    }
-
-    for (let r = dataStartRow; r < Math.min(dataStartRow + 40, rows2D.length); r++) {
-      const row = rows2D[r] || [];
-      if (bestMap.startBit !== undefined) {
-        const posVal = String(row[bestMap.startBit] ?? "").trim();
-        if (/\d+\s*[-~]\s*\d+/.test(posVal)) hasBitRangeNotation = true;
+    if (bestMap.startBit !== undefined) {
+      for (let r = dataStartRow; r < Math.min(dataStartRow + 60, workRows.length); r++) {
+        const posVal = String((workRows[r] || [])[bestMap.startBit] ?? "").trim();
+        if (/\d+\s*[-~]\s*\d+/.test(posVal)) { hasBitRangeNotation = true; break; }
       }
     }
 
-    const headerLabels = [];
-    const maxCols = Math.max(
-      (rows2D[bestRow] || []).length,
-      hasDualHeader ? ((rows2D[bestRow + 1] || []).length) : 0
-    );
-    for (let c = 0; c < maxCols; c++) {
-      const h1 = String((rows2D[bestRow] || [])[c] ?? "").replace(/\s+/g, " ").trim();
-      const h2 = hasDualHeader ? String((rows2D[bestRow + 1] || [])[c] ?? "").replace(/\s+/g, " ").trim() : "";
-      const combined = h1 && h2 && h1 !== h2 ? `${h1} / ${h2}` : (h1 || h2 || `列 ${indexToColLetters(c)}`);
-      headerLabels.push({ colIdx: c, colLetter: indexToColLetters(c), title: combined });
+    let initIsPhysical = false;
+    if (bestMap.initVal !== undefined) {
+      const hTxt = bestRow >= 0 ? String((workRows[bestRow] || [])[bestMap.initVal] ?? "").toLowerCase() : "";
+      if (hTxt.includes("physical") || hTxt.includes("phy") || hTxt.includes("物理")) initIsPhysical = true;
+      // 物理方程实测判定：即使表头没写 Physical，若无 0x 前缀的初始值出现负数（且偏移<0、无符号）或小数，说明填的是物理默认值
+      if (!initIsPhysical) {
+        let physEvidence = 0, rawHexEvidence = 0;
+        for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 120); r++) {
+          const row = workRows[r] || [];
+          const iv = String(row[bestMap.initVal] ?? "").trim();
+          if (!iv || NON_SR_PLACEHOLDERS.has(iv.toUpperCase())) continue;
+          if (/^0x[0-9a-f]+$/i.test(iv)) { rawHexEvidence++; continue; }
+          const numIv = Number(iv);
+          if (!Number.isFinite(numIv)) continue;
+          const off = bestMap.offset !== undefined ? Number(row[bestMap.offset]) : 0;
+          if ((numIv < 0 && Number.isFinite(off) && off < 0) || (!Number.isInteger(numIv))) physEvidence++;
+        }
+        if (physEvidence >= 1 && rawHexEvidence === 0) {
+          initIsPhysical = true;
+          autoCorrections.push(`默认值量纲识别：实测「初始值」列填写的是物理量默认值，已自动按 (Phys-Offset)/Factor 换算为总线 Hex 初始值`);
+        }
+      }
     }
 
-    const isStandardCanonical = !hasDualHeader && bestMap.msgType !== undefined && bestMap.frameType !== undefined && bestMap.sendType !== undefined && bestMap.msgDesc !== undefined && bestMap.txNode !== undefined;
+    const signedColAllowsMinusPlaceholder = Boolean(bestMap.signed !== undefined && profiles[bestMap.signed]?.minusOnlyPlaceholder);
+
+    // 9. 数据区仅针对「报文级属性列」展开纵向合并单元格（绝不复制信号名/起始位，保护单信号多行枚举续写）
+    propagateDataMsgVerticalMerges(workRows, merges, dataStartRow, bestMap);
+
+    const headerLabels = [];
+    for (let c = 0; c < maxCols; c++) {
+      if (bestRow === -1) {
+        headerLabels.push({ colIdx: c, colLetter: indexToColLetters(c), title: `无表头数据列 ${indexToColLetters(c)}` });
+      } else {
+        const parts = [];
+        for (let hr = bestRow; hr < bestRow + Math.max(1, headerRowCount); hr++) {
+          const txt = String((workRows[hr] || [])[c] ?? "").replace(/\s+/g, " ").trim();
+          if (txt && !parts.includes(txt)) parts.push(txt);
+        }
+        headerLabels.push({ colIdx: c, colLetter: indexToColLetters(c), title: parts.join(" / ") || `列 ${indexToColLetters(c)}` });
+      }
+    }
+
+    const isStandardCanonical = bestRow >= 0 && !hasDualHeader && autoCorrections.length === 0 &&
+      bestMap.msgType !== undefined && bestMap.frameType !== undefined && bestMap.sendType !== undefined &&
+      bestMap.msgDesc !== undefined && bestMap.txNode !== undefined;
 
     return {
       headerRowIdx: bestRow,
       hasDualHeader,
       dataStartRow,
       colMap: bestMap,
+      colSources,
+      autoCorrections,
       ecuCols,
       canIdColIsHex,
       initIsPhysical,
       hasBitRangeNotation,
+      startByteIsOneBased,
+      startBitIsByteLocal,
+      signedColAllowsMinusPlaceholder,
+      resolvedRows: workRows,
       headerLabels,
       isStandardCanonical,
       templateType: isStandardCanonical
         ? "标准协议母版 (31列规范格式)"
-        : (hasDualHeader
-          ? `双表头通信矩阵 (${hasBitRangeNotation ? "位段区间" : "起始位"}${ecuCols.length ? ` · ${ecuCols.length}节点矩阵` : ""}) ➔ 已归一化入模`
-          : `单表头协议表 (${hasBitRangeNotation ? "位段区间" : "起始位"}${ecuCols.length ? ` · ${ecuCols.length}节点矩阵` : ""}) ➔ 已归一化入模`)
+        : (bestRow === -1
+          ? `无表头纯数据表 (深层指纹+物理方程推断${ecuCols.length ? ` · ${ecuCols.length}节点矩阵` : ""}) ➔ 已归一化入模`
+          : (hasDualHeader
+            ? `多层表头通信矩阵 (${hasBitRangeNotation ? "位段区间" : "起始位"}${ecuCols.length ? ` · ${ecuCols.length}节点矩阵` : ""}) ➔ 已归一化入模`
+            : `单表头协议表 (${hasBitRangeNotation ? "位段区间" : "起始位"}${ecuCols.length ? ` · ${ecuCols.length}节点矩阵` : ""}) ➔ 已归一化入模`))
     };
   }
 
-  function parseBitPositionCell(rawPos, sigFmt, startByteRaw) {
+  // 支持纯数字、位段区间(7-0 / 23-16\n25-24)、字节.位(Byte2.Bit4 / B2.4 / 2.4)、1基起始字节及字节内相对位
+  function parseBitPositionCell(rawPos, sigFmt, startByteRaw, opts = {}) {
     const s = String(rawPos ?? "").trim();
+    const rawByteNum = (startByteRaw !== "" && startByteRaw !== undefined && Number.isFinite(Number(startByteRaw)))
+      ? Number(startByteRaw)
+      : NaN;
+    const byte0 = Number.isFinite(rawByteNum)
+      ? Math.max(0, opts.startByteIsOneBased ? (rawByteNum - 1) : rawByteNum)
+      : NaN;
+
     if (!s) {
-      return startByteRaw !== "" && Number.isFinite(Number(startByteRaw)) ? Number(startByteRaw) * 8 : 0;
+      return Number.isFinite(byte0) ? byte0 * 8 : 0;
     }
-    if (/^\d+$/.test(s)) return Number(s);
+
+    // 显式 Byte.Bit 记法：Byte2.Bit4 / B2.b4 / B2:4 / 2.4
+    const byteBitMatch = s.match(/^(?:byte\s*|b)(\d+)\s*[.:,\s]\s*(?:bit\s*|b)?([0-7])$/i) || s.match(/^(\d+)\.([0-7])$/);
+    if (byteBitMatch) {
+      const bIdx = Math.max(0, opts.startByteIsOneBased ? (Number(byteBitMatch[1]) - 1) : Number(byteBitMatch[1]));
+      return bIdx * 8 + Number(byteBitMatch[2]);
+    }
+
+    if (/^\d+$/.test(s)) {
+      const bitNum = Number(s);
+      if (opts.startBitIsByteLocal && Number.isFinite(byte0) && bitNum >= 0 && bitNum <= 7) {
+        return byte0 * 8 + bitNum;
+      }
+      return bitNum;
+    }
+
     const allNums = Array.from(s.matchAll(/\d+/g), (m) => Number(m[0]));
-    if (allNums.length === 0) return 0;
+    if (allNums.length === 0) return Number.isFinite(byte0) ? byte0 * 8 : 0;
     if (sigFmt === "Motorola MSB") {
       const firstLine = s.split(/\r?\n/)[0] || s;
       const firstNums = Array.from(firstLine.matchAll(/\d+/g), (m) => Number(m[0]));
@@ -3606,34 +4566,167 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
 
   function parseSafeFloat(valStr, fallback) {
     const s = String(valStr ?? "").trim();
-    if (!s) return { num: fallback, shifted: false };
+    if (!s || NON_SR_PLACEHOLDERS.has(s.toUpperCase())) return { num: fallback, shifted: false };
     if (/^0x[0-9a-f]+$/i.test(s)) return { num: parseInt(s, 16), shifted: false };
     const n = Number(s);
     return Number.isFinite(n) ? { num: n, shifted: false } : { num: fallback, shifted: true };
   }
 
-  // 非标旧表 ➔ 标准协议母版 前置归一化填表器
-  function parseSheetWithSchema(sheetInput, customSchemaOverride, filterStrike = true) {
+  // 当用户在「列映射校准」面板手动修改了任意列映射时，完整重算表头/数据合并格、ECU 节点矩阵与全部跨列物理标志位
+  function recalibrateManualSchema(sheetInput, customSchema) {
     const rows2D = Array.isArray(sheetInput) ? sheetInput : (sheetInput?.rows || []);
-    const strikeRows = sheetInput?.strikeRows instanceof Set ? sheetInput.strikeRows : new Set();
-    const strikeCells = sheetInput?.strikeCells instanceof Set ? sheetInput.strikeCells : new Set();
+    const merges = Array.isArray(sheetInput) ? [] : (sheetInput?.merges || []);
+    const strikeRows = (!Array.isArray(sheetInput) && sheetInput?.strikeRows instanceof Set) ? sheetInput.strikeRows : new Set();
+    const { workRows } = preparePhysicalGrid(rows2D, merges);
+    const colMap = customSchema.colMap || {};
+    const dataStartRow = customSchema.dataStartRow ?? 1;
+    const headerRowIdx = customSchema.headerRowIdx ?? 0;
+    const hasDualHeader = Boolean(customSchema.hasDualHeader);
 
-    const baseSchema = customSchemaOverride || sniffSheetSchema(rows2D);
+    if (headerRowIdx >= 0) {
+      propagateHeaderVerticalMerges(workRows, merges, headerRowIdx, dataStartRow);
+    }
+
+    let maxCols = 0;
+    for (let r = 0; r < workRows.length; r++) {
+      if (workRows[r] && workRows[r].length > maxCols) maxCols = workRows[r].length;
+    }
+    const { profiles } = profileSheetColumns(workRows, dataStartRow, strikeRows, Math.max(1, maxCols));
+
+    const ecuCols = sniffEcuMatrixColumns(workRows, headerRowIdx, hasDualHeader, dataStartRow, new Set(Object.values(colMap)));
+
+    let canIdColIsHex = false;
+    if (colMap.canId !== undefined) {
+      const idHdr = headerRowIdx >= 0 ? String((workRows[headerRowIdx] || [])[colMap.canId] ?? "").toLowerCase() : "";
+      if (idHdr.includes("hex") || idHdr.includes("十六")) canIdColIsHex = true;
+      for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 100); r++) {
+        const v = String((workRows[r] || [])[colMap.canId] ?? "").trim();
+        if (v && !/^0x/i.test(v) && /^[0-9a-fA-F]+[hHxX]?$/.test(v)) {
+          const coreV = v.replace(/[hHxX]$/i, "");
+          if (/[a-fA-F]/.test(coreV) || coreV.length === 8 || /[hH]$/.test(v)) { canIdColIsHex = true; break; }
+        }
+      }
+    }
+
+    let hasBitRangeNotation = false;
+    if (colMap.startBit !== undefined) {
+      for (let r = dataStartRow; r < Math.min(dataStartRow + 60, workRows.length); r++) {
+        const posVal = String((workRows[r] || [])[colMap.startBit] ?? "").trim();
+        if (/\d+\s*[-~]\s*\d+/.test(posVal)) { hasBitRangeNotation = true; break; }
+      }
+    }
+
+    let startByteIsOneBased = false;
+    let startBitIsByteLocal = false;
+    if (colMap.startByte !== undefined && colMap.startBit !== undefined) {
+      let oneBasedHits = 0, pairSamples = 0;
+      const pByte = profiles[colMap.startByte];
+      const pBit = profiles[colMap.startBit];
+      for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 150); r++) {
+        if (strikeRows.has(r)) continue;
+        const row = workRows[r] || [];
+        const bVal = Number(String(row[colMap.startByte] ?? "").trim());
+        const bitRaw = String(row[colMap.startBit] ?? "").trim();
+        const bitVal = /^\d+$/.test(bitRaw) ? Number(bitRaw) : NaN;
+        if (Number.isFinite(bVal) && Number.isFinite(bitVal)) {
+          pairSamples++;
+          if (Math.floor(bitVal / 8) + 1 === bVal) oneBasedHits++;
+        }
+      }
+      if ((pairSamples >= 3 && oneBasedHits / pairSamples >= 0.75 && !(pByte && pByte.hasZero)) ||
+          (pByte && pBit && !pByte.hasZero && pByte.minNum === 1 && pByte.maxNum <= 8 && pBit.maxNum <= 7)) {
+        startByteIsOneBased = true;
+      }
+      const distinctBytesGe1 = new Set();
+      let byteLocalHits = 0, byteGe1Samples = 0;
+      for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 150); r++) {
+        if (strikeRows.has(r)) continue;
+        const row = workRows[r] || [];
+        const rawB = Number(String(row[colMap.startByte] ?? "").trim());
+        const bitRaw = String(row[colMap.startBit] ?? "").trim();
+        const bitVal = /^\d+$/.test(bitRaw) ? Number(bitRaw) : NaN;
+        if (!Number.isFinite(rawB) || !Number.isFinite(bitVal)) continue;
+        const byte0 = startByteIsOneBased ? (rawB - 1) : rawB;
+        if (byte0 >= 1) {
+          distinctBytesGe1.add(byte0);
+          byteGe1Samples++;
+          if (bitVal >= 0 && bitVal <= 7) byteLocalHits++;
+        }
+      }
+      if (distinctBytesGe1.size >= 2 && byteGe1Samples >= 2 && (byteLocalHits / byteGe1Samples) >= 0.85 && !(pBit && pBit.hasGe8)) {
+        startBitIsByteLocal = true;
+      }
+    }
+
+    let initIsPhysical = false;
+    if (colMap.initVal !== undefined) {
+      const hTxt = headerRowIdx >= 0 ? String((workRows[headerRowIdx] || [])[colMap.initVal] ?? "").toLowerCase() : "";
+      if (hTxt.includes("physical") || hTxt.includes("phy") || hTxt.includes("物理")) initIsPhysical = true;
+      if (!initIsPhysical) {
+        let physEv = 0, hexEv = 0;
+        for (let r = dataStartRow; r < Math.min(workRows.length, dataStartRow + 120); r++) {
+          const row = workRows[r] || [];
+          const iv = String(row[colMap.initVal] ?? "").trim();
+          if (!iv || NON_SR_PLACEHOLDERS.has(iv.toUpperCase())) continue;
+          if (/^0x[0-9a-f]+$/i.test(iv)) { hexEv++; continue; }
+          const numIv = Number(iv);
+          if (!Number.isFinite(numIv)) continue;
+          const off = colMap.offset !== undefined ? Number(row[colMap.offset]) : 0;
+          if ((numIv < 0 && Number.isFinite(off) && off < 0) || (!Number.isInteger(numIv))) physEv++;
+        }
+        if (physEv >= 1 && hexEv === 0) initIsPhysical = true;
+      }
+    }
+
+    const signedColAllowsMinusPlaceholder = Boolean(colMap.signed !== undefined && profiles[colMap.signed]?.minusOnlyPlaceholder);
+    propagateDataMsgVerticalMerges(workRows, merges, dataStartRow, colMap);
+
+    return Object.assign({}, customSchema, {
+      ecuCols,
+      canIdColIsHex,
+      hasBitRangeNotation,
+      initIsPhysical,
+      startByteIsOneBased,
+      startBitIsByteLocal,
+      signedColAllowsMinusPlaceholder,
+      resolvedRows: workRows,
+      autoCorrections: []
+    });
+  }
+
+  // Stage 4: 非标旧表 ➔ 31 列标准协议母版 逐行容错清洗填表器
+  function parseSheetWithSchema(sheetInput, customSchemaOverride, filterStrike = true) {
+    const rawRows2D = Array.isArray(sheetInput) ? sheetInput : (sheetInput?.rows || []);
+    const strikeRows = (!Array.isArray(sheetInput) && sheetInput?.strikeRows instanceof Set) ? sheetInput.strikeRows : new Set();
+    const strikeCells = (!Array.isArray(sheetInput) && sheetInput?.strikeCells instanceof Set) ? sheetInput.strikeCells : new Set();
+
+    const baseSchema = customSchemaOverride
+      ? recalibrateManualSchema(sheetInput, customSchemaOverride)
+      : sniffSheetSchema(sheetInput);
+
     if (!baseSchema) {
       return {
         messages: [], schema: null, skippedStrikeSignals: [], skippedStrikeMessages: [],
-        skippedZeroLenSignals: [], normStats: null, rowAnomalies: [], rawStats: { rawMsgRows: 0, rawSigRows: 0 }
+        skippedZeroLenSignals: [], skippedNoteRows: [], normStats: null, rowAnomalies: [],
+        rawStats: { rawMsgRows: 0, rawSigRows: 0 }
       };
     }
 
+    const rows2D = baseSchema.resolvedRows || rawRows2D;
     const colMap = baseSchema.colMap;
     const ecuCols = baseSchema.ecuCols || [];
     const initIsPhysical = Boolean(baseSchema.initIsPhysical);
     const canIdColIsHex = Boolean(baseSchema.canIdColIsHex);
+    const bitParseOpts = {
+      startByteIsOneBased: Boolean(baseSchema.startByteIsOneBased),
+      startBitIsByteLocal: Boolean(baseSchema.startBitIsByteLocal)
+    };
 
-    const getVal = (row, key) => {
-      const idx = colMap[key];
-      if (idx === undefined || idx < 0 || idx >= row.length) return "";
+    const getValAtOffset = (row, key, colShift = 0) => {
+      const baseIdx = colMap[key];
+      if (baseIdx === undefined || baseIdx < 0) return "";
+      const idx = baseIdx + colShift;
+      if (idx < 0 || idx >= row.length) return "";
       const v = row[idx];
       if (v === undefined || v === null) return "";
       if (typeof v === "number" && Number.isInteger(v)) return String(v);
@@ -3653,28 +4746,45 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         }
       }
       if (!tx && colMap.txNode !== undefined) {
-        const rawTx = getVal(row, "txNode");
-        if (rawTx) tx = dbcNode(rawTx);
+        const rawTx = getValAtOffset(row, "txNode");
+        if (rawTx && !NON_SR_PLACEHOLDERS.has(rawTx.toUpperCase())) tx = dbcNode(rawTx);
       }
       if (rxs.length === 0 && colMap.rxNode !== undefined) {
-        const rawRx = getVal(row, "rxNode");
-        if (rawRx) rxs.push(...dbcReceivers(rawRx));
+        const rawRx = getValAtOffset(row, "rxNode");
+        if (rawRx && !NON_SR_PLACEHOLDERS.has(rawRx.toUpperCase())) rxs.push(...dbcReceivers(rawRx));
       }
       // 显式填写的 Vector__XXX 表示"无接收节点"，必须原样保留，不能过滤后回退继承报文级接收节点
       const realRxs = rxs.filter((n) => n && n !== "Vector__XXX");
       return { tx, rx: realRxs.length > 0 ? realRxs.join(",") : (rxs.includes("Vector__XXX") ? "Vector__XXX" : "") };
     };
 
+    const safeParseStructuredJson = (rawText, fieldLabel, validator, excelRow, msgName, sigName, anomaliesOut) => {
+      if (!rawText || NON_SR_PLACEHOLDERS.has(rawText.toUpperCase())) return undefined;
+      try {
+        const parsed = JSON.parse(rawText);
+        if (Array.isArray(parsed) && parsed.every(validator)) return parsed;
+      } catch (_) {}
+      anomaliesOut.push({
+        kind: "invalid_json",
+        excelRow, msgName, sigName,
+        detail: `原表第 ${excelRow} 行信号 "${sigName}" 的「${fieldLabel}」内容不是合法 JSON 数组，已安全忽略原脏值。`
+      });
+      return undefined;
+    };
+
     const messages = [];
     const skippedStrikeSignals = [];
     const skippedStrikeMessages = [];
     const skippedZeroLenSignals = [];
+    const skippedNoteRows = [];
     const rowAnomalies = [];
     const normStats = {
       normalizedHexIds: 0,
       translatedMsgNames: 0,
       translatedSigNames: 0,
       convertedBitRanges: 0,
+      mergedContinuationRows: 0,
+      recoveredShiftedRows: 0,
       extractedEcuNodes: ecuCols.length
     };
     let rawMsgRows = 0;
@@ -3683,6 +4793,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const usedMsgNamesLower = new Set();
     let usedSigNamesInMsgLower = new Set();
     let currentMsg = null;
+    let lastAddedSignal = null;
     let skipCurrentMsgSignals = false;
     const sigColIdx = colMap.sigName ?? -1;
     const idColIdx = colMap.canId ?? -1;
@@ -3691,23 +4802,99 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       const row = rows2D[r];
       if (!row || row.every((c) => c === undefined || c === null || String(c).trim() === "")) continue;
 
-      const rawMsgName = getVal(row, "msgName");
-      const rawMsgType = getVal(row, "msgType");
-      const rawCanId = getVal(row, "canId");
-      const rawFrameType = getVal(row, "frameType");
-      const rawSendType = getVal(row, "sendType");
-      const rawSigName = getVal(row, "sigName");
-      const sigLenRaw = getVal(row, "sigLength");
-      const startBitRaw = getVal(row, "startBit");
-      const startByteRaw = getVal(row, "startByte");
-      const rowFmtRaw = getVal(row, "msgFormat");
+      let rowShift = 0;
+      const getVal = (key) => getValAtOffset(row, key, (key === "msgName" || key === "canId" || key === "msgType" || key === "sendType" || key === "cycleTime" || key === "dlc") ? 0 : rowShift);
+
+      const rawMsgName = getValAtOffset(row, "msgName", 0);
+      const rawMsgType = getValAtOffset(row, "msgType", 0);
+      const rawCanId = getValAtOffset(row, "canId", 0);
+      const rawFrameType = getValAtOffset(row, "frameType", 0);
+      const rawSendType = getValAtOffset(row, "sendType", 0);
+      let rawSigName = getValAtOffset(row, "sigName", 0);
+      let sigLenRaw = getValAtOffset(row, "sigLength", 0);
+      let startBitRaw = getValAtOffset(row, "startBit", 0);
+      let startByteRaw = getValAtOffset(row, "startByte", 0);
+      let rowFmtRaw = getValAtOffset(row, "msgFormat", 0);
 
       const isRowStruck = strikeRows.has(r) ||
         (sigColIdx >= 0 && strikeCells.has(`${r}:${sigColIdx}`)) ||
         (idColIdx >= 0 && strikeCells.has(`${r}:${idColIdx}`));
 
+      // 单行局部错格自愈检测：若本行无报文头信息，且在已绑定的 startBit 与 sigLength 列同时读不到有效数字，试探 ±1 列局部偏移
+      if (!rawCanId && !rawMsgName && colMap.startBit !== undefined && colMap.sigLength !== undefined) {
+        const bitLooksValid = startBitRaw !== "" && (/^\d+$/.test(startBitRaw) || /\d+\s*[-~.]\s*\d+/.test(startBitRaw) || /^(?:byte|b)/i.test(startBitRaw));
+        const lenLooksValid = sigLenRaw !== "" && Number.isFinite(Number(sigLenRaw)) && Number(sigLenRaw) >= 0 && Number(sigLenRaw) <= 64;
+        if (!bitLooksValid && !lenLooksValid) {
+          for (const candShift of [1, -1]) {
+            const sBitCand = getValAtOffset(row, "startBit", candShift);
+            const sLenCand = getValAtOffset(row, "sigLength", candShift);
+            const sNameCand = getValAtOffset(row, "sigName", candShift);
+            const bOk = sBitCand !== "" && (/^\d+$/.test(sBitCand) && Number(sBitCand) <= 511 || /\d+\s*[-~.]\s*\d+/.test(sBitCand));
+            const lOk = sLenCand !== "" && Number.isInteger(Number(sLenCand)) && Number(sLenCand) >= 1 && Number(sLenCand) <= 64;
+            if (bOk && lOk && sNameCand && !/^\d+$/.test(sNameCand)) {
+              rowShift = candShift;
+              rawSigName = sNameCand;
+              sigLenRaw = sLenCand;
+              startBitRaw = sBitCand;
+              startByteRaw = getValAtOffset(row, "startByte", candShift);
+              rowFmtRaw = getValAtOffset(row, "msgFormat", candShift);
+              normStats.recoveredShiftedRows++;
+              rowAnomalies.push({
+                kind: "row_shifted",
+                excelRow: r + 1,
+                msgName: currentMsg ? currentMsg.name : "Default_Msg",
+                sigName: sanitizeDbcIdentifier(rawSigName),
+                detail: `原表第 ${r + 1} 行单元格疑似局部向${candShift > 0 ? "右" : "左"}错位 1 列，已自动对齐提取信号 "${rawSigName}"（位 ${startBitRaw}, 长 ${sigLenRaw}），请核对。`
+              });
+              break;
+            }
+          }
+        }
+      }
+
       const hasMsgInfo = Boolean(rawMsgName || rawCanId);
       const hasSigPosOrLen = Boolean(sigLenRaw !== "" || startBitRaw !== "" || startByteRaw !== "");
+
+      // 表尾说明行 / 分组备注段落过滤（防止首列填了“说明：1、通讯波特率...”在无 CAN ID 时生成假 0x100 报文）
+      if (hasMsgInfo && !rawCanId && !hasSigPosOrLen && !rawSigName) {
+        const hasOtherMsgAttrs = Boolean(
+          getValAtOffset(row, "dlc", 0) ||
+          getValAtOffset(row, "cycleTime", 0) ||
+          rawMsgType ||
+          rawSendType ||
+          extractTxAndRxFromRow(row).tx ||
+          extractTxAndRxFromRow(row).rx
+        );
+        if (!hasOtherMsgAttrs && isSheetNoteParagraph(rawMsgName)) {
+          skippedNoteRows.push({ excelRow: r + 1, text: rawMsgName.slice(0, 60) });
+          continue;
+        }
+      }
+
+      // 跨多行枚举 / 信号描述续写行自动拼接 (ENUM_CONTINUATION)
+      if (!hasMsgInfo && !rawSigName && !hasSigPosOrLen) {
+        if (!isRowStruck && !skipCurrentMsgSignals && lastAddedSignal) {
+          const contValDesc = getValAtOffset(row, "valDesc", 0);
+          const contSigDesc = getValAtOffset(row, "sigDesc", 0);
+          const contComment = getValAtOffset(row, "comment", 0);
+          let appended = false;
+          if (contValDesc && !NON_SR_PLACEHOLDERS.has(contValDesc.toUpperCase())) {
+            lastAddedSignal.valDesc = lastAddedSignal.valDesc ? `${lastAddedSignal.valDesc}\n${contValDesc}` : contValDesc;
+            appended = true;
+          }
+          if (contSigDesc && !NON_SR_PLACEHOLDERS.has(contSigDesc.toUpperCase()) && !isSheetNoteParagraph(contSigDesc)) {
+            lastAddedSignal.desc = lastAddedSignal.desc ? `${lastAddedSignal.desc}\n${contSigDesc}` : contSigDesc;
+            appended = true;
+          }
+          if (contComment && !NON_SR_PLACEHOLDERS.has(contComment.toUpperCase())) {
+            lastAddedSignal.comment = lastAddedSignal.comment ? `${lastAddedSignal.comment}\n${contComment}` : contComment;
+            appended = true;
+          }
+          if (appended) normStats.mergedContinuationRows++;
+        }
+        continue;
+      }
+
       const isPureMsgHeader = hasMsgInfo && !hasSigPosOrLen;
 
       if (hasMsgInfo) {
@@ -3715,6 +4902,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           skippedStrikeMessages.push({ excelRow: r + 1, canId: rawCanId, msgName: rawMsgName });
           skipCurrentMsgSignals = true;
           currentMsg = null;
+          lastAddedSignal = null;
           continue;
         }
 
@@ -3726,6 +4914,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (!isSame) {
           rawMsgRows++;
           skipCurrentMsgSignals = false;
+          lastAddedSignal = null;
           if (rawCanId && parsedCan.wasNormalized) normStats.normalizedHexIds++;
 
           const normMsgName = symMakeUniqueId(
@@ -3735,7 +4924,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           if (rawMsgName && rawMsgName !== normMsgName) normStats.translatedMsgNames++;
 
           // 自动保留原表中文报文名至标准模板的「报文注释」列
-          let msgDesc = getVal(row, "msgDesc") || (isPureMsgHeader ? (rawSigName || getVal(row, "sigDesc")) : "");
+          let msgDesc = getValAtOffset(row, "msgDesc", 0) || (isPureMsgHeader ? (rawSigName || getValAtOffset(row, "sigDesc", 0)) : "");
           if (rawMsgName && rawMsgName !== normMsgName && /[\u4e00-\u9fff]/.test(rawMsgName)) {
             if (!msgDesc) msgDesc = rawMsgName;
             else if (!msgDesc.includes(rawMsgName)) msgDesc = `${rawMsgName} - ${msgDesc}`;
@@ -3744,7 +4933,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           const { tx: rowTx, rx: rowRx } = extractTxAndRxFromRow(row);
           const finalTx = rowTx || (normMsgName.includes("_") ? dbcNode(normMsgName.split("_")[0]) : "Vector__XXX");
 
-          const cycleTimeNum = parseSafeFloat(getVal(row, "cycleTime"), 0).num;
+          const cycleTimeNum = parseSafeFloat(getValAtOffset(row, "cycleTime", 0), 0).num;
           currentMsg = {
             id: `msg_imp_${messages.length}_${r}`,
             excelRow: r + 1,
@@ -3758,7 +4947,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             format: toCanonicalFormat(rowFmtRaw, "Motorola LSB"),
             canId: parsedCan.canId,
             cycleTime: cycleTimeNum,
-            dlc: normalizeDlc(getVal(row, "dlc")),
+            dlc: normalizeDlc(getValAtOffset(row, "dlc", 0)),
             txNode: finalTx,
             rxNode: rowRx || "Vector__XXX",
             signals: []
@@ -3770,19 +4959,20 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
 
       if (isPureMsgHeader) continue;
 
-      if (rawSigName) {
+      if (rawSigName || hasSigPosOrLen) {
         if (skipCurrentMsgSignals) continue;
+        const effectiveRawSigName = rawSigName || `Sig_Bit${startBitRaw || startByteRaw || r}`;
         if (filterStrike && isRowStruck) {
-          skippedStrikeSignals.push({ excelRow: r + 1, msgName: currentMsg ? currentMsg.name : "", sigName: rawSigName });
+          skippedStrikeSignals.push({ excelRow: r + 1, msgName: currentMsg ? currentMsg.name : "", sigName: effectiveRawSigName });
           continue;
         }
 
         // 前置拦截 0 长度保留占位行（如 Signal Name="保留" 且 Bit Length=0）
         const hasExplicitLen = sigLenRaw !== "";
         const parsedLenFloat = hasExplicitLen ? parseSafeFloat(sigLenRaw, 1).num : NaN;
-        const isReservedWord = /^(?:保留|预留|reserved|reserve|unused|spare|空|-|\/)$/i.test(rawSigName.trim());
+        const isReservedWord = /^(?:保留|预留|reserved|reserve|unused|spare|空|-|\/)$/i.test(effectiveRawSigName.trim());
         if ((hasExplicitLen && parsedLenFloat <= 0) || (!hasExplicitLen && isReservedWord)) {
-          skippedZeroLenSignals.push({ excelRow: r + 1, msgName: currentMsg ? currentMsg.name : "", sigName: rawSigName });
+          skippedZeroLenSignals.push({ excelRow: r + 1, msgName: currentMsg ? currentMsg.name : "", sigName: effectiveRawSigName });
           continue;
         }
 
@@ -3798,33 +4988,50 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           messages.push(currentMsg);
         }
 
-        const normSigName = symMakeUniqueId(rawSigName, usedSigNamesInMsgLower, 32, "", "Unnamed_Signal");
-        if (rawSigName !== normSigName) normStats.translatedSigNames++;
+        const normSigName = symMakeUniqueId(effectiveRawSigName, usedSigNamesInMsgLower, 32, "", "Unnamed_Signal");
+        if (effectiveRawSigName !== normSigName) normStats.translatedSigNames++;
 
-        let sigDesc = getVal(row, "sigDesc");
-        if (/[\u4e00-\u9fff]/.test(rawSigName) && rawSigName !== normSigName && !sigDesc) {
-          sigDesc = rawSigName;
+        let sigDesc = getVal("sigDesc");
+        if (/[\u4e00-\u9fff]/.test(effectiveRawSigName) && effectiveRawSigName !== normSigName && !sigDesc) {
+          sigDesc = effectiveRawSigName;
         }
 
         const sigFmt = rowFmtRaw
           ? toCanonicalFormat(rowFmtRaw, currentMsg.format || "Motorola LSB")
           : (currentMsg.format && currentMsg.format !== "Mixed" ? currentMsg.format : "Motorola LSB");
 
-        if (/\d+\s*[-~]\s*\d+/.test(startBitRaw)) normStats.convertedBitRanges++;
-        const startBit = parseBitPositionCell(startBitRaw, sigFmt, startByteRaw);
+        if (/\d+\s*[-~]\s*\d+/.test(startBitRaw) || /^(?:byte|b)\s*\d+/i.test(startBitRaw) || /^\d+\.[0-7]$/.test(startBitRaw)) {
+          normStats.convertedBitRanges++;
+        }
+        const startBit = parseBitPositionCell(startBitRaw, sigFmt, startByteRaw, bitParseOpts);
         const startByte = Math.floor(startBit / 8);
-        const length = Math.max(1, Math.min(64, Math.round(hasExplicitLen ? parsedLenFloat : 1)));
 
-        const facParsed = parseSafeFloat(getVal(row, "factor"), 1);
+        const rawSignText = getVal("signed");
+        const vtParsed = normalizeSignalValueType(rawSignText, false, Boolean(baseSchema.signedColAllowsMinusPlaceholder));
+        if (!vtParsed.valid) {
+          rowAnomalies.push({
+            kind: "invalid_valtype",
+            excelRow: r + 1, msgName: currentMsg.name, sigName: normSigName,
+            detail: `原表第 ${r + 1} 行信号 "${effectiveRawSigName}" 的数据类型列填写了非标值 "${rawSignText}"，入模时已按 Unsigned 安全兜底，请核实。`
+          });
+        }
+        const valueType = vtParsed.valueType;
+        const signed = vtParsed.signed;
+
+        const defaultTypeLen = valueType === "IEEE Float" ? 32 : (valueType === "IEEE Double" ? 64 : 1);
+        const length = Math.max(1, Math.min(64, Math.round(hasExplicitLen ? parsedLenFloat : defaultTypeLen)));
+
+        const facParsed = parseSafeFloat(getVal("factor"), 1);
         const factor = facParsed.num !== 0 ? facParsed.num : 1;
-        const offParsed = parseSafeFloat(getVal(row, "offset"), 0);
-        const minParsed = parseSafeFloat(getVal(row, "min"), 0);
-        const maxParsed = parseSafeFloat(getVal(row, "max"), 0);
+        const offParsed = parseSafeFloat(getVal("offset"), 0);
+        const minParsed = parseSafeFloat(getVal("min"), 0);
+        const maxParsed = parseSafeFloat(getVal("max"), 0);
 
         if (facParsed.shifted) {
           rowAnomalies.push({
+            kind: "invalid_factor",
             excelRow: r + 1, msgName: currentMsg.name, sigName: normSigName,
-            detail: `原表第 ${r + 1} 行信号 "${rawSigName}" 的精度(Factor)列填写了非数值 "${getVal(row, "factor")}"，入模时已归一为 1。`
+            detail: `原表第 ${r + 1} 行信号 "${effectiveRawSigName}" 的精度(Factor)列填写了非数值 "${getVal("factor")}"，入模时已归一为 1（手动修改精度后消警）。`
           });
         }
 
@@ -3841,23 +5048,32 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             rowAnomalies.push({
               kind: "bit_span", expectedLen: segBitSum,
               excelRow: r + 1, msgName: currentMsg.name, sigName: normSigName,
-              detail: `原表第 ${r + 1} 行信号 "${rawSigName}" 的位段 "${startBitRaw.replace(/\s+/g, " ")}" 合计 ${segBitSum} bits，与长度列 (${length} bits) 不一致（修改长度为 ${segBitSum} 即可消警）。`
+              detail: `原表第 ${r + 1} 行信号 "${effectiveRawSigName}" 的位段 "${startBitRaw.replace(/\s+/g, " ")}" 合计 ${segBitSum} bits，与长度列 (${length} bits) 不一致（修改长度为 ${segBitSum} 即可消警）。`
             });
           }
         }
 
-        const mux = getVal(row, "mux");
-        if (mux && !muxMarker.test(mux)) throw new Error("无效复用标记: " + mux);
-        const rawSign = getVal(row, "signed").toLowerCase();
-        const unsigned = ["+", "unsigned", "无符号", "false", "0", "uint", "u8", "u16", "u32"].some((k) => rawSign === k || (k.length >= 3 && rawSign.includes(k)));
-        const signed = !unsigned && ["-", "signed", "有符号", "true", "1", "int", "s8", "s16", "s32"].some((k) => rawSign === k || (k.length >= 3 && rawSign.includes(k)));
-        if (rawSign && !signed && !unsigned) throw new Error("无效符号类型: " + rawSign);
-        const enumValues = parseStructuredCell(getVal(row, "enumValues"), "DBC 值表 JSON", isEnumPair);
-        const muxRules = parseStructuredCell(getVal(row, "muxRules"), "复用范围 JSON",
-          (pair) => isStringPair(pair) && /^[A-Za-z0-9_]+$/.test(pair[0]) && muxRanges.test(pair[1]));
+        let mux = getVal("mux");
+        if (mux && (NON_SR_PLACEHOLDERS.has(mux.toUpperCase()) || ["none", "normal", "无", "否", "0"].includes(mux.toLowerCase()))) {
+          mux = "";
+        } else if (mux && !muxMarker.test(mux)) {
+          rowAnomalies.push({
+            kind: "invalid_mux",
+            excelRow: r + 1, msgName: currentMsg.name, sigName: normSigName,
+            detail: `原表第 ${r + 1} 行信号 "${effectiveRawSigName}" 的复用标记列填写了非标值 "${mux}"（标准格式为 M 或 m0/m1），已按普通非复用信号兜底。`
+          });
+          mux = "";
+        }
 
-        let initVal = getVal(row, "initVal") || "0x0";
-        if (initVal === "-" || initVal === "/") initVal = "0x0";
+        const enumValues = safeParseStructuredJson(getVal("enumValues"), "DBC 值表 JSON", isEnumPair, r + 1, currentMsg.name, normSigName, rowAnomalies);
+        const muxRules = safeParseStructuredJson(
+          getVal("muxRules"), "复用范围 JSON",
+          (pair) => isStringPair(pair) && /^[A-Za-z0-9_]+$/.test(pair[0]) && muxRanges.test(pair[1]),
+          r + 1, currentMsg.name, normSigName, rowAnomalies
+        );
+
+        let initVal = getVal("initVal") || "0x0";
+        if (NON_SR_PLACEHOLDERS.has(initVal.toUpperCase())) initVal = "0x0";
         if (initIsPhysical && initVal !== "" && !/^0x/i.test(initVal) && Number.isFinite(Number(initVal))) {
           const physInit = Number(initVal);
           const rawInit = Math.round((physInit - offParsed.num) / factor);
@@ -3866,11 +5082,13 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           initVal = "0x" + Number(initVal).toString(16).toUpperCase();
         }
 
-        const rawLow = signed ? -Math.pow(2, length - 1) : 0;
-        const rawHigh = signed ? (Math.pow(2, length - 1) - 1) : (Math.pow(2, length) - 1);
+        const isFloatType = valueType === "IEEE Float" || valueType === "IEEE Double";
+        const { low: intRawLow, high: intRawHigh } = rawIntBoundsForSignal(length, signed);
+        const rawLow = isFloatType ? -3.4e38 : intRawLow;
+        const rawHigh = isFloatType ? 3.4e38 : intRawHigh;
         let pMin = minParsed.num;
         let pMax = maxParsed.num;
-        if (pMin === 0 && pMax === 0 && getVal(row, "min") === "" && getVal(row, "max") === "") {
+        if (!isFloatType && pMin === 0 && pMax === 0 && getVal("min") === "" && getVal("max") === "") {
           pMin = Number(Math.min(rawLow * factor + offParsed.num, rawHigh * factor + offParsed.num).toFixed(6));
           pMax = Number(Math.max(rawLow * factor + offParsed.num, rawHigh * factor + offParsed.num).toFixed(6));
         }
@@ -3879,18 +5097,20 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (sigRowTx && currentMsg.txNode === "Vector__XXX") currentMsg.txNode = sigRowTx;
         if (sigRowRx && currentMsg.rxNode === "Vector__XXX") currentMsg.rxNode = sigRowRx;
 
-        const defaultRawMax = "0x" + Math.max(0, Math.pow(2, length) - 1).toString(16).toUpperCase();
-        const rawInvalid = getVal(row, "invalidVal");
+        const defaultRawMax = isFloatType
+          ? (valueType === "IEEE Float" ? "0xFFFFFFFF" : "0xFFFFFFFFFFFFFFFF")
+          : maxUnsignedHexForBits(length);
+        const rawInvalid = getVal("invalidVal");
 
-        currentMsg.signals.push({
+        const sigEntry = {
           id: `sig_imp_${currentMsg.signals.length}_${r}`,
           excelRow: r + 1,
-          origSigName: rawSigName,
-          origBitPos: startBitRaw,
+          origSigName: effectiveRawSigName,
+          origBitPos: (bitParseOpts.startBitIsByteLocal || bitParseOpts.startByteIsOneBased) ? String(startBit) : startBitRaw,
           name: normSigName,
           desc: sigDesc,
-          comment: getVal(row, "comment"),
-          invalidVal: (rawInvalid === "-" || rawInvalid === "/") ? "" : rawInvalid,
+          comment: getVal("comment"),
+          invalidVal: NON_SR_PLACEHOLDERS.has(rawInvalid.toUpperCase()) ? "" : rawInvalid,
           format: sigFmt,
           startByte,
           startBit,
@@ -3899,14 +5119,20 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           offset: offParsed.num,
           min: pMin,
           max: pMax,
-          rawMin: getVal(row, "rawMin") || "0x0",
-          rawMax: getVal(row, "rawMax") || defaultRawMax,
+          rawMin: getVal("rawMin") || "0x0",
+          rawMax: getVal("rawMax") || defaultRawMax,
           initVal,
-          unit: getVal(row, "unit"),
-          valDesc: getVal(row, "valDesc"),
-          signed, mux, enumValues, muxRules,
+          unit: getVal("unit"),
+          valDesc: getVal("valDesc"),
+          signed,
+          valueType,
+          mux,
+          enumValues,
+          muxRules,
           rxNode: sigRowRx || currentMsg.rxNode || "Vector__XXX"
-        });
+        };
+        currentMsg.signals.push(sigEntry);
+        lastAddedSignal = sigEntry;
       }
     }
 
@@ -3921,6 +5147,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       skippedStrikeSignals,
       skippedStrikeMessages,
       skippedZeroLenSignals,
+      skippedNoteRows,
       normStats,
       rowAnomalies,
       rawStats: { rawMsgRows, rawSigRows }
@@ -3932,7 +5159,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const rows = [STANDARD_TEMPLATE_HEADERS];
     const emptySignalCells = Array(18).fill("");
     messages.forEach((msg) => {
-      const summary = syncMessageFormatSummary(msg);
+      syncMessageFormatSummary(msg);
       const hierarchical = mode === "hierarchical";
       const signals = msg.signals || [];
       const frameInfo = frameIdentity(msg.canId, msg.frameType);
@@ -3950,6 +5177,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       for (const sig of signals) {
         const format = getEffectiveSigFormat(sig, msg);
         const sByte = Math.floor((Number(sig.startBit) || 0) / 8);
+        const vType = getEffectiveSigValueType(sig);
         rows.push([
           ...(hierarchical ? ["", "", "", "", "", "", "", ""] : messageCells),
           sig.name,
@@ -3959,13 +5187,13 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           sByte,
           sig.startBit,
           sig.length,
-          sig.signed ? "Signed" : "Unsigned",
+          vType,
           sig.factor,
           sig.offset,
           sig.min,
           sig.max,
           sig.rawMin || "0x0",
-          sig.rawMax || ("0x" + Math.max(0, Math.pow(2, Number(sig.length) || 1) - 1).toString(16).toUpperCase()),
+          sig.rawMax || (vType === "IEEE Float" ? "0xFFFFFFFF" : (vType === "IEEE Double" ? "0xFFFFFFFFFFFFFFFF" : maxUnsignedHexForBits(sig.length))),
           sig.initVal || "0x0",
           sig.invalidVal || "",
           sig.unit || "",
@@ -4004,6 +5232,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           startBit: 0,
           length: 8,
           signed: false,
+          valueType: "Unsigned",
           factor: 0.5,
           offset: -40,
           min: -40,
@@ -4026,6 +5255,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           startBit: 8,
           length: 2,
           signed: false,
+          valueType: "Unsigned",
           factor: 1,
           offset: 0,
           min: 0,
@@ -4075,6 +5305,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     dbcEditorText: "",
     symEditorText: "",
     isDbcDirty: false,
+    isSymDirty: false,
     searchQuery: "",
     expandedMsgs: {},
     confirmClearAll: false,
@@ -4084,13 +5315,19 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     filterStrikethrough: true
   };
 
+  function isActiveCodeDirty() {
+    return state.codePreviewFormat === "sym" ? state.isSymDirty : state.isDbcDirty;
+  }
+
   // 默认打开为空工作区，不自动预载示例文件
   function initDefaultWorkspace() {
     state.loadedFiles = [];
     state.activeFileId = null;
     state.selectedMsgId = null;
     state.dbcEditorText = "";
+    state.symEditorText = "";
     state.isDbcDirty = false;
+    state.isSymDirty = false;
   }
 
   function getActiveFile() {
@@ -4103,19 +5340,25 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     return f.sheetsData[f.activeSheetName] || [];
   }
 
-  function syncGeneratedDbcFromCurrent() {
+  function syncGeneratedDbcFromCurrent(preserveDirtyFlags = false) {
     const msgs = getCurrentMessages();
     const f = getActiveFile();
     if (!f || msgs.length === 0) {
       state.dbcEditorText = "";
       state.symEditorText = "";
       state.isDbcDirty = false;
+      state.isSymDirty = false;
       return;
     }
     const safeSheet = sanitizeDbcIdentifier(f.activeSheetName || "Sheet1", "Sheet1");
-    state.dbcEditorText = generateDbcFromMessages(msgs, `CAN_Protocol_${safeSheet}`);
-    state.symEditorText = generateSymFromMessages(msgs, `CAN_Protocol_${safeSheet}`);
-    state.isDbcDirty = false;
+    if (!preserveDirtyFlags || !state.isDbcDirty) {
+      state.dbcEditorText = generateDbcFromMessages(msgs, `CAN_Protocol_${safeSheet}`);
+      state.isDbcDirty = false;
+    }
+    if (!preserveDirtyFlags || !state.isSymDirty) {
+      state.symEditorText = generateSymFromMessages(msgs, `CAN_Protocol_${safeSheet}`);
+      state.isSymDirty = false;
+    }
   }
 
   function pushLoadedFile(entry) {
@@ -4161,7 +5404,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     state.activeFileId = null;
     state.selectedMsgId = null;
     state.dbcEditorText = "";
+    state.symEditorText = "";
     state.isDbcDirty = false;
+    state.isSymDirty = false;
     state.confirmClearAll = false;
     showToast("success", "已清空工作区全部已加载文件");
     renderAll();
@@ -4196,6 +5441,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     let notesCount = 0;
 
     const seenFrameIds = new Map();
+    const seenMsgNamesLower = new Map();
     msgs.forEach((msg) => {
       const fId = frameIdentity(msg.canId, msg.frameType);
       if (seenFrameIds.has(fId.dbcId)) {
@@ -4207,19 +5453,52 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       } else {
         seenFrameIds.set(fId.dbcId, msg.name);
       }
+
+      const cleanMsgIdName = sanitizeDbcIdentifier(msg.name || "MSG", "MSG");
+      if (cleanMsgIdName.length > 32) {
+        idFixedCount++;
+        items.push({
+          level: "info", category: "报文名超 32 字符自动截断", msgName: msg.name, sigName: fId.canId,
+          detail: `报文名 "${msg.name}" 超过 Vector DBC / PCAN SYM 32 字符上限 (${cleanMsgIdName.length} 字符)，导出时将自动安全截断并保唯一。`
+        });
+      }
+      const msgKeyLower = cleanMsgIdName.slice(0, 32).toLowerCase();
+      if (seenMsgNamesLower.has(msgKeyLower)) {
+        notesCount++;
+        items.push({
+          level: "warn", category: "报文名重复自动加后缀", msgName: msg.name, sigName: fId.canId,
+          detail: `报文 "${msg.name}" 与 "${seenMsgNamesLower.get(msgKeyLower)}" 规范化后同名，导出 DBC / SYM 时将自动追加数字后缀去重。`
+        });
+      } else {
+        seenMsgNamesLower.set(msgKeyLower, msg.name);
+      }
+
       const bitOwners = new Map();
       const maxBits = normalizeDlc(msg.dlc) * 8;
       const simpleMux = msg.signals.filter((s) => s.mux === "M").length === 1 &&
         !msg.signals.some((s) => s.muxRules?.length || /^m\d+M$/.test(s.mux || ""));
+      const seenSigNamesLower = new Map();
 
       (msg.signals || []).forEach((sig) => {
         const sanitized = sanitizeDbcIdentifier(sig.name);
-        if (sanitized !== sig.name) {
+        if (sanitized !== sig.name || sanitized.length > 32) {
           idFixedCount++;
           items.push({
             level: "info", category: "标识符自动规范化", msgName: msg.name, sigName: sig.name,
-            detail: `原表信号名 "${sig.name}" 含空格或特殊字符，生成 DBC 时已自动规范为 "${sanitized}"。`
+            detail: sanitized.length > 32
+              ? `信号名 "${sig.name}" 长度 (${sanitized.length}) 超过 32 字符上限，导出时已自动截断为 "${sanitized.slice(0, 32)}"。`
+              : `原表信号名 "${sig.name}" 含中文/空格或特殊字符，导出时已自动规范为 "${sanitized}"。`
           });
+        }
+        const sigKeyLower = sanitized.slice(0, 32).toLowerCase();
+        if (seenSigNamesLower.has(sigKeyLower)) {
+          notesCount++;
+          items.push({
+            level: "warn", category: "同报文内信号重名自动去重", msgName: msg.name, sigName: sig.name,
+            detail: `同一报文内信号 "${sig.name}" 与 "${seenSigNamesLower.get(sigKeyLower)}" 规范化后重名，导出时将自动追加 _2 等后缀。`
+          });
+        } else {
+          seenSigNamesLower.set(sigKeyLower, sig.name);
         }
 
         const sigFmt = getEffectiveSigFormat(sig, msg);
@@ -4236,6 +5515,21 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             bitOwners.get(b).push(sig);
           }
         });
+
+        const vType = getEffectiveSigValueType(sig);
+        if (vType === "IEEE Float" && Number(sig.length) !== 32) {
+          notesCount++;
+          items.push({
+            level: "warn", category: "IEEE Float 位宽不匹配", msgName: msg.name, sigName: sig.name,
+            detail: `信号 "${sig.name}" 数据类型为 IEEE Float (单精度浮点)，标准位宽应为 32 Bits，当前为 ${sig.length} Bits。`
+          });
+        } else if (vType === "IEEE Double" && Number(sig.length) !== 64) {
+          notesCount++;
+          items.push({
+            level: "warn", category: "IEEE Double 位宽不匹配", msgName: msg.name, sigName: sig.name,
+            detail: `信号 "${sig.name}" 数据类型为 IEEE Double (双精度浮点)，标准位宽应为 64 Bits，当前为 ${sig.length} Bits。`
+          });
+        }
 
         const expectedByte = Math.floor(Number(sig.startBit) / 8);
         if (Number(sig.startByte) !== expectedByte) {
@@ -4512,7 +5806,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       for (let r = schema.dataStartRow; r < rows.length; r++) {
         if (strikeRows.has(r) || strikeCells.has(`${r}:${idCol}`)) continue;
         const v = String((rows[r] || [])[idCol] ?? "").trim();
-        if (/^0x[0-9a-f]+x?$/i.test(v)) rawHexIdsInSheet++;
+        if (isCanHexIdToken(v)) rawHexIdsInSheet++;
       }
     } else {
       // 若表头完全未匹配到 canId 列，检查整张表是否其实含有大量 0x 帧 ID 列
@@ -4534,34 +5828,39 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       }
     }
 
-    if (meta && Array.isArray(meta.rowAnomalies)) {
-      const curMsgs = getCurrentMessages();
-      meta.rowAnomalies.forEach((anom) => {
-        // 仅当该行信号仍存在于当前工作区且位长未与位段修复对齐时才保留告警，确保用户在网页修正或删除后实时消警
-        let stillActive = false;
-        for (const m of curMsgs) {
-          for (const s of m.signals || []) {
-            if (s.excelRow === anom.excelRow) {
-              if (anom.kind === "bit_span" && Number(s.length) === Number(anom.expectedLen)) {
-                stillActive = false;
-              } else {
-                stillActive = true;
-              }
-            }
-          }
-        }
-        if (stillActive) {
-          warnings.push({
-            level: "error",
-            scope: `Excel 第 ${anom.excelRow} 行 · ${anom.msgName} · ${anom.sigName}`,
-            origVal: "原表单元格异常/位宽矛盾",
-            rtVal: "已按安全兜底值生成 DBC",
-            reason: anom.detail
-          });
-        }
+    const activeAnoms = getActiveRowAnomalies(meta, getCurrentMessages());
+    activeAnoms.forEach((anom) => {
+      warnings.push({
+        level: "error",
+        scope: `Excel 第 ${anom.excelRow} 行 · ${anom.msgName} · ${anom.sigName}`,
+        origVal: "原表单元格异常/位宽矛盾",
+        rtVal: "已按安全兜底值生成 DBC",
+        reason: anom.detail
       });
-    }
+    });
     return { rawHexIdsInSheet, warnings };
+  }
+
+  function getActiveRowAnomalies(meta, curMsgs) {
+    if (!meta || !Array.isArray(meta.rowAnomalies) || meta.rowAnomalies.length === 0) return [];
+    const active = [];
+    for (const anom of meta.rowAnomalies) {
+      let targetSig = null;
+      for (const m of curMsgs || []) {
+        for (const s of m.signals || []) {
+          if (s.excelRow === anom.excelRow) { targetSig = s; break; }
+        }
+        if (targetSig) break;
+      }
+      if (!targetSig) continue; // 该异常信号行已被用户删除 -> 自动消警
+      if (anom.kind === "bit_span" && (Number(targetSig.length) === Number(anom.expectedLen) || targetSig._bitReviewed)) continue;
+      if (anom.kind === "invalid_valtype" && targetSig._valTypeReviewed) continue;
+      if (anom.kind === "invalid_factor" && targetSig._factorReviewed) continue;
+      if (anom.kind === "invalid_json" && targetSig._enumReviewed) continue;
+      if (anom.kind === "row_shifted" && targetSig._rowReviewed) continue;
+      active.push(anom);
+    }
+    return active;
   }
 
   function computeTableDbcTableVerification() {
@@ -4574,7 +5873,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const rawSheet = f.rawSheetsMap ? f.rawSheetsMap[sheetName] : null;
 
     // Step 1: 从当前协议数据导出标准 DBC 文本，再编码为 GBK 二进制流并解码（覆盖真实导出链路）
-    const dbcText = (state.isDbcDirty && state.codePreviewFormat === "dbc" && state.dbcEditorText.trim())
+    const dbcText = (state.isDbcDirty && state.dbcEditorText.trim())
       ? state.dbcEditorText
       : generateDbcFromMessages(msgs, `Verify_${sanitizeDbcIdentifier(sheetName, "Sheet1")}`);
     const { bytes: gbkBytes, unmappedChars } = encodeTextBytes(dbcText, state.dbcExportEncoding, true);
@@ -4589,6 +5888,23 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     let exactCount = 0;
     let normalizedCount = 0;
     let mismatchCount = 0;
+
+    // 展示深层探测引擎在入模阶段执行的列偏移/物理方程自动纠偏记录
+    if (meta && meta.schema && Array.isArray(meta.schema.autoCorrections)) {
+      meta.schema.autoCorrections.forEach((corr) => {
+        normalizedCount++;
+        rowsComparison.push({
+          kind: "schema-corr",
+          status: "normalized",
+          excelRow: meta.schema.headerRowIdx >= 0 ? String(meta.schema.headerRowIdx + 1) : "全表",
+          msgId: "深层探测",
+          name: "🔍 列画像与物理方程自动校准",
+          origSummary: "原表存在非标命名 / 合并错格 / 量纲颠倒",
+          rtSummary: "已按数据分布与 CAN 物理约束校准入模",
+          notes: [corr]
+        });
+      });
+    }
 
     // 独立原始表防假阳性审计
     if (rawSheet && meta && meta.schema) {
@@ -4780,8 +6096,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (Math.abs(Number(origSig.min) - Number(rtSig.min)) > 1e-5 || Math.abs(Number(origSig.max) - Number(rtSig.max)) > 1e-5) {
           sigErrs.push(`物理极值不一致: 原表 [${origSig.min}|${origSig.max}] vs 还原 [${rtSig.min}|${rtSig.max}]`);
         }
-        if (Boolean(origSig.signed) !== Boolean(rtSig.signed)) {
-          sigErrs.push(`符号类型不一致: 原表 ${origSig.signed ? "-" : "+"} vs 还原 ${rtSig.signed ? "-" : "+"}`);
+        if (getEffectiveSigValueType(origSig) !== getEffectiveSigValueType(rtSig)) {
+          sigErrs.push(`数据类型不一致: 原表 ${getEffectiveSigValueType(origSig)} vs 还原 ${getEffectiveSigValueType(rtSig)}`);
         }
 
         const origUnitNorm = String(origSig.unit ?? "").replace(/"/g, "'");
@@ -4945,17 +6261,21 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           </div>
         </div>`;
     } else {
-      const activeTypeTag = f && f.kind.includes("dbc") ? "DBC" : "Excel";
+      const getFileKindBadge = (kindStr) => {
+        const k = String(kindStr || "");
+        if (k.startsWith("sym")) return { label: "SYM", bg: "var(--emerald-soft)", color: "var(--emerald)" };
+        if (k.includes("dbc")) return { label: "DBC", bg: "var(--cyan-soft)", color: "var(--cyan)" };
+        return { label: "表格", bg: "var(--amber-soft)", color: "var(--amber)" };
+      };
+      const activeTypeTag = f ? getFileKindBadge(f.kind).label : "表格";
       const itemsHtml = state.loadedFiles.map((item) => {
         const isAct = item.id === state.activeFileId;
-        const isDbc = item.kind.includes("dbc");
-        const tagBg = isDbc ? "var(--cyan-soft)" : "var(--amber-soft)";
-        const tagColor = isDbc ? "var(--cyan)" : "var(--amber)";
+        const badge = getFileKindBadge(item.kind);
         const sNames = Object.keys(item.sheetsData || {});
         const sigTotal = sNames.reduce((acc, sn) => acc + (item.sheetsData[sn] || []).reduce((a, m) => a + m.signals.length, 0), 0);
         return `<div class="file-menu-row ${isAct ? "active" : ""}">
           <button class="file-menu-main" data-switch-file="${item.id}" title="${escapeHtml(item.name)}">
-            <span class="file-type-tag" style="background:${tagBg};color:${tagColor};">${isDbc ? "DBC" : "表格"}</span>
+            <span class="file-type-tag" style="background:${badge.bg};color:${badge.color};">${badge.label}</span>
             <span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:${isAct ? "700" : "600"};">
               ${escapeHtml(item.name)}
             </span>
@@ -5165,9 +6485,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         Object.keys(f.sheetsData || {}).forEach((sn) => {
           f.sheetsData[sn] = convertMotorolaNotationOnMessages(f.sheetsData[sn], nextMoto);
         });
-        if (!state.isDbcDirty) {
-          syncGeneratedDbcFromCurrent();
-        }
+        syncGeneratedDbcFromCurrent(true);
         renderAll();
       } else if (state.activeTab === "verify") {
         renderAll();
@@ -5232,10 +6550,15 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       { key: "offset", label: "偏移量 (Offset)" },
       { key: "min", label: "物理最小值" },
       { key: "max", label: "物理最大值" },
+      { key: "signed", label: "数据类型 (Unsigned/Signed/Float)" },
+      { key: "rawMin", label: "总线最小值 (Hex 可选)" },
+      { key: "rawMax", label: "总线最大值 (Hex 可选)" },
       { key: "initVal", label: "默认值 / 初始值" },
+      { key: "invalidVal", label: "无效值 (Hex 可选)" },
       { key: "unit", label: "单位 (Unit)" },
       { key: "valDesc", label: "信号值描述 / 编码" },
-      { key: "rxNode", label: "接收节点 (单列模式)" }
+      { key: "rxNode", label: "接收节点 (单列模式)" },
+      { key: "comment", label: "备注 (Remarks 可选)" }
     ];
 
     const colOptionsHtml = (selectedIdx) => {
@@ -5250,7 +6573,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
         <div>
           <div style="font-weight:700;font-size:12.5px;color:var(--blue);">
-            🧭 表格格式识别与列映射校准器（当前识别：${escapeHtml(sc.templateType)} · 数据起始于第 ${sc.dataStartRow + 1} 行）
+            🧭 表格格式识别与列映射校准器（当前识别：${escapeHtml(sc.templateType)} · ${sc.headerRowIdx >= 0 ? `表头位于第 ${sc.headerRowIdx + 1} 行 · ` : "无表头纯数据模式 · "}数据起始于第 ${sc.dataStartRow + 1} 行）
           </div>
           <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
             若遇到极端非标自定义表头导致某列未对准，可在下方手动指定对应列并点击「应用列映射重新解析」，无需修改代码。
@@ -5268,11 +6591,18 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       <div class="schema-grid">
         ${coreFields.map((cf) => {
           const curIdx = sc.colMap[cf.key];
+          const src = sc.colSources ? sc.colSources[cf.key] : "";
+          const srcBadge = curIdx === undefined ? "" : (
+            src === "manual" ? `<span class="schema-src-badge" style="background:var(--indigo);color:#fff;">手动</span>` :
+            src === "data" ? `<span class="schema-src-badge" style="background:var(--amber-soft);color:var(--amber);">数据推断</span>` :
+            src === "both" ? `<span class="schema-src-badge" style="background:var(--emerald-soft);color:var(--emerald);">表头+数据</span>` :
+            `<span class="schema-src-badge" style="background:var(--bg-subtle);color:var(--text-muted);">表头</span>`
+          );
           return `<div class="schema-item">
             <label>
               <span>${escapeHtml(cf.label)}</span>
               <span style="font-family:var(--font-mono);color:${curIdx !== undefined ? "var(--emerald)" : "var(--text-muted)"};">
-                ${curIdx !== undefined ? indexToColLetters(curIdx) + "列" : "未绑"}
+                ${curIdx !== undefined ? indexToColLetters(curIdx) + "列" : "未绑"}${srcBadge}
               </span>
             </label>
             <select data-schema-col="${cf.key}">${colOptionsHtml(curIdx)}</select>
@@ -5290,27 +6620,34 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const ns = meta.normStats;
     const strikeCnt = (meta.skippedStrikeSignals?.length || 0) + (meta.skippedStrikeMessages?.length || 0);
     const zeroCnt = meta.skippedZeroLenSignals?.length || 0;
+    const noteCnt = meta.skippedNoteRows?.length || 0;
+    const autoCorrs = meta.schema?.autoCorrections || [];
+    const anomCnt = getActiveRowAnomalies(meta, getCurrentMessages()).length;
 
     const tags = [];
-    if (ns.normalizedHexIds > 0) tags.push(`补齐 0x 十六进制帧ID: ${ns.normalizedHexIds} 处`);
-    if (ns.translatedMsgNames > 0) tags.push(`中文/非标报文名转译去重: ${ns.translatedMsgNames} 条 (原名已存入报文注释)`);
-    if (ns.translatedSigNames > 0) tags.push(`信号名规范化: ${ns.translatedSigNames} 个`);
-    if (zeroCnt > 0) tags.push(`过滤 0-Bit 保留占位行: ${zeroCnt} 行`);
-    if (strikeCnt > 0) tags.push(`过滤删除线废止项: ${strikeCnt} 行`);
-    if (ns.convertedBitRanges > 0) tags.push(`位段区间折算起始位: ${ns.convertedBitRanges} 处`);
-    if (ns.extractedEcuNodes > 0) tags.push(`提取 S/R 收发矩阵节点: ${ns.extractedEcuNodes} 列`);
+    if (ns.normalizedHexIds > 0) tags.push({ cls: "", text: `补齐 0x 十六进制帧ID: ${ns.normalizedHexIds} 处` });
+    if (ns.translatedMsgNames > 0) tags.push({ cls: "", text: `中文/非标报文名转译去重: ${ns.translatedMsgNames} 条 (原名已存入报文注释)` });
+    if (ns.translatedSigNames > 0) tags.push({ cls: "", text: `信号名规范化: ${ns.translatedSigNames} 个` });
+    if (zeroCnt > 0) tags.push({ cls: "", text: `过滤 0-Bit 保留占位行: ${zeroCnt} 行` });
+    if (strikeCnt > 0) tags.push({ cls: "", text: `过滤删除线废止项: ${strikeCnt} 行` });
+    if (noteCnt > 0) tags.push({ cls: "", text: `跳过表尾/分组说明段落: ${noteCnt} 行` });
+    if (ns.mergedContinuationRows > 0) tags.push({ cls: "", text: `合并跨行拆分枚举/描述续行: ${ns.mergedContinuationRows} 行` });
+    if (ns.convertedBitRanges > 0) tags.push({ cls: "", text: `复合位段/Byte.Bit折算起始位: ${ns.convertedBitRanges} 处` });
+    if (ns.extractedEcuNodes > 0) tags.push({ cls: "", text: `提取 S/R 收发矩阵节点: ${ns.extractedEcuNodes} 列` });
+    autoCorrs.forEach((c) => tags.push({ cls: "warn", text: `🔍 ${c}` }));
+    if (anomCnt > 0) tags.push({ cls: "warn", text: `⚠️ 软容错兜底 ${anomCnt} 处原表行级异常 (详见「闭环对比检测」页签)` });
 
     if (tags.length === 0 && meta.schema?.isStandardCanonical) {
       return `<div class="norm-banner">
-        <div><strong style="color:var(--emerald);">✅ 当前工作表符合 31 列行业标准协议母版规范</strong> · 可直接无损导出 .dbc / .sym / .xlsx</div>
+        <div><strong style="color:var(--emerald);">✅ 当前工作表符合 31 列行业标准协议母版规范</strong> · 表头与数据物理校验 100% 吻合，可直接无损导出 .dbc / .sym / .xlsx</div>
       </div>`;
     }
     if (tags.length === 0) return "";
 
     return `<div class="norm-banner">
       <div style="min-width:0;flex:1;">
-        <div style="font-weight:700;color:var(--emerald);">✨ 前置归一化引擎已将原表自动清洗填入「31列标准协议母版」（点击右上角导出 .xlsx 可直接保存标准模板表）：</div>
-        <div class="norm-tags">${tags.map((t) => `<span class="norm-tag">✓ ${escapeHtml(t)}</span>`).join("")}</div>
+        <div style="font-weight:700;color:var(--emerald);">✨ 深层行列探测与物理方程引擎已将原表清洗填入「31列标准协议母版」（点击右上角导出 .xlsx 可直接保存标准模板表）：</div>
+        <div class="norm-tags">${tags.map((t) => `<span class="norm-tag ${t.cls}">${t.cls ? "" : "✓ "}${escapeHtml(t.text)}</span>`).join("")}</div>
       </div>
     </div>`;
   }
@@ -5319,11 +6656,20 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const msgs = getCurrentMessages();
     const q = state.searchQuery.trim().toLowerCase();
     const filtered = !q ? msgs : msgs.map((m) => {
-      if (m.name.toLowerCase().includes(q) || m.canId.toLowerCase().includes(q) || String(m.msgDesc || "").toLowerCase().includes(q)) return m;
+      if (
+        m.name.toLowerCase().includes(q) ||
+        m.canId.toLowerCase().includes(q) ||
+        String(m.msgDesc || "").toLowerCase().includes(q) ||
+        String(m.txNode || "").toLowerCase().includes(q) ||
+        String(m.rxNode || "").toLowerCase().includes(q)
+      ) return m;
       const ms = (m.signals || []).filter((s) =>
         s.name.toLowerCase().includes(q) ||
         String(s.desc || "").toLowerCase().includes(q) ||
-        String(s.valDesc || "").toLowerCase().includes(q)
+        String(s.valDesc || "").toLowerCase().includes(q) ||
+        String(s.comment || "").toLowerCase().includes(q) ||
+        String(s.rxNode || "").toLowerCase().includes(q) ||
+        String(s.unit || "").toLowerCase().includes(q)
       );
       return ms.length > 0 ? Object.assign({}, m, { signals: ms }) : null;
     }).filter(Boolean);
@@ -5332,7 +6678,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     if (msgs.length === 0) {
       bodyHtml = `<div class="empty-box">
         <div style="font-size:15px;font-weight:700;margin-bottom:4px;">当前工作区暂无协议文件</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">纯离线环境可直接拖拽多个 .xlsx / .csv / .dbc 到此处，或点击下方按钮加载内置示例</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">纯离线环境可直接拖拽多个 .xlsx / .csv / .dbc / .sym 到此处（非标协议表将自动深层探测并清洗入模），或点击下方按钮加载示例</div>
         <div style="display:inline-flex;flex-wrap:wrap;gap:8px;justify-content:center;">
           <button class="btn btn-blue" id="btnEmptyUpload">导入本地文件 (.xlsx/.csv/.dbc/.sym)</button>
           <button class="btn btn-subtle" id="btnEmptyDownloadTpl">📄 下载空白标准协议模板 (.xlsx)</button>
@@ -5356,7 +6702,12 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
               ${autoInputHtml(`type="text" data-sig-edit="${msg.id}|${sig.id}|name"`, sig.name, "mono")}
               ${renamed ? `<div class="rename-hint" title="生成DBC时自动规范化标识符">→ ${escapeHtml(sanitized)}</div>` : ""}
               ${sig.mux ? `<span class="msb-pill" title="DBC 复用标记">${escapeHtml(sig.mux)}</span>` : ""}
-              <label class="rename-hint"><input type="checkbox" data-sig-signed="${msg.id}|${sig.id}" ${sig.signed ? "checked" : ""}> 有符号</label>
+              <div class="rename-hint" style="display:flex;align-items:center;gap:4px;">
+                <span>类型:</span>
+                <select class="sig-valtype-sel" data-sig-valtype="${msg.id}|${sig.id}" title="信号数据类型 (Unsigned / Signed / IEEE Float 32-bit / IEEE Double 64-bit)">
+                  ${SIG_VALTYPE_OPTIONS.map((vt) => `<option value="${vt}" ${getEffectiveSigValueType(sig) === vt ? "selected" : ""}>${vt}</option>`).join("")}
+                </select>
+              </div>
             </td>
             <td style="min-width:115px;">
               ${autoTextareaHtml(`data-sig-edit="${msg.id}|${sig.id}|desc"`, sig.desc)}
@@ -5366,7 +6717,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             </td>
             <td class="center"><span style="font-family:var(--font-mono);color:var(--text-muted);" data-byte-cell="${msg.id}|${sig.id}">${sig.startByte}</span></td>
             <td class="center">${autoInputHtml(`type="number" min="0" max="511" data-sig-edit="${msg.id}|${sig.id}|startBit" style="text-align:center;"`, sig.startBit, "mono num bold")}</td>
-            ${state.showBitCompare ? `<td class="center"><span class="msb-pill" data-msb-cell="${msg.id}|${sig.id}" title="DBC语法: ${bitInfo.dbcStartBit}|${sig.length}@${bitInfo.dbcByteOrderFlag}${sig.signed ? "-" : "+"}">${bitInfo.dbcStartBit}@${bitInfo.dbcByteOrderFlag}</span></td>` : ""}
+            ${state.showBitCompare ? `<td class="center"><span class="msb-pill" data-msb-cell="${msg.id}|${sig.id}" title="DBC语法: ${bitInfo.dbcStartBit}|${sig.length}@${bitInfo.dbcByteOrderFlag}${getDbcSignChar(sig)}">${bitInfo.dbcStartBit}@${bitInfo.dbcByteOrderFlag}</span></td>` : ""}
             <td class="center">${autoInputHtml(`type="number" min="1" max="64" data-sig-edit="${msg.id}|${sig.id}|length" style="text-align:center;"`, sig.length, "mono num")}</td>
             <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|factor" style="text-align:center;"`, sig.factor, "mono num")}</td>
             <td class="center">${autoInputHtml(`type="number" step="any" data-sig-edit="${msg.id}|${sig.id}|offset" style="text-align:center;"`, sig.offset, "mono num")}</td>
@@ -5445,7 +6796,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       <div class="panel-header">
         <h2 class="panel-title">📊 协议矩阵在线编辑器（宽高自适应 · 修改实时同步 DBC）</h2>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
-          <input type="text" class="search-input" id="inpSearch" placeholder="搜索报文/注释/信号名/描述..." value="${escapeHtml(state.searchQuery)}">
+          <input type="text" class="search-input" id="inpSearch" placeholder="搜索报文/ID/节点/信号/描述/备注..." value="${escapeHtml(state.searchQuery)}">
           ${hasRawSheet ? `<button class="btn ${state.showSchemaMapper ? "btn-amber" : "btn-subtle"}" id="btnToggleSchemaMapper" title="查看或手动校准原表各列与标准字段的映射关系">🧭 列映射校准</button>` : ""}
           <button class="btn btn-blue" id="btnAddMsg">+ 新增报文</button>
         </div>
@@ -5472,6 +6823,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
   function buildDbcPanelHtml() {
     const f = getActiveFile();
     const isSymMode = state.codePreviewFormat === "sym";
+    const curDirty = isActiveCodeDirty();
     const activeCodeText = isSymMode ? (state.symEditorText || "") : (state.dbcEditorText || "");
     const encResult = isSymMode
       ? { bytes: new TextEncoder().encode("\uFEFF" + activeCodeText), unmappedChars: [] }
@@ -5490,16 +6842,17 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             <button class="code-fmt-btn ${!isSymMode ? "active" : ""}" data-code-fmt="dbc">Vector .dbc</button>
             <button class="code-fmt-btn ${isSymMode ? "active" : ""}" data-code-fmt="sym">PCAN .sym v6</button>
           </div>
-          ${state.isDbcDirty ? `<span class="badge-pill" style="background:var(--amber-soft);color:var(--amber);border-color:var(--amber-border);">已手动编辑 · 待同步至标准表</span>` : ""}
+          ${curDirty ? `<span class="badge-pill" style="background:var(--amber-soft);color:var(--amber);border-color:var(--amber-border);">已手动编辑 · 待同步至标准表</span>` : ""}
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button class="btn ${state.isDbcDirty ? "btn-amber" : "btn-emerald"}" id="btnSyncDbcToTable">⇄ 解析 ${isSymMode ? "SYM" : "DBC"} 同步至表格</button>
+          <button class="btn ${curDirty ? "btn-amber" : "btn-emerald"}" id="btnSyncDbcToTable">⇄ 解析 ${isSymMode ? "SYM" : "DBC"} 同步至表格</button>
           <button class="btn btn-subtle" id="btnCopyDbc">复制源码</button>
         </div>
       </div>
       <div class="dbc-subbar">
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-          <span style="font-weight:700;color:var(--emerald);" id="dbcBytesBadge">输出: ${isSymMode ? "UTF-8 BOM (PCAN v6.0)" : state.dbcExportEncoding} · ${encResult.bytes.length} Bytes · CRLF</span>
+          <span style="font-weight:700;color:var(--emerald);" id="dbcBytesBadge">输出: ${isSymMode ? "UTF-8 BOM (PCAN v6.0 · Enum= 标准语法)" : state.dbcExportEncoding} · ${encResult.bytes.length} Bytes · CRLF</span>
+          ${isSymMode ? `<span style="color:var(--text-muted);">解析兼容 v6 Enum= / v5 enum</span>` : ""}
           ${encResult.unmappedChars.length > 0 ? `<span style="color:var(--amber);">(${encResult.unmappedChars.length}个罕见符降级为?)</span>` : ""}
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
@@ -5508,7 +6861,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         </div>
       </div>
       ${(!isSymMode && state.showHexInspector) ? buildHexInspectorHtml() : ""}
-      <textarea class="dbc-textarea" id="taDbcEditor" spellcheck="false" placeholder="${isSymMode ? "在此粘贴外部 PCAN .sym (v5.0/v6.0) 源码并点击上方「解析 SYM 同步至表格」，或从左侧标准表格实时生成..." : "在此粘贴外部 Vector .dbc 源码并点击上方「解析 DBC 同步至表格」，或从左侧标准表格实时生成..."}">${escapeHtml(activeCodeText)}</textarea>
+      <textarea class="dbc-textarea" id="taDbcEditor" spellcheck="false" placeholder="${isSymMode ? "在此粘贴外部 PCAN .sym 源码（同时兼容 v6 标准 Enum=Name(...) 与 v5 enum Name(...)）并点击上方「解析 SYM 同步至表格」，或从左侧标准表格实时生成..." : "在此粘贴外部 Vector .dbc 源码并点击上方「解析 DBC 同步至表格」，或从左侧标准表格实时生成..."}">${escapeHtml(activeCodeText)}</textarea>
     </div>`;
   }
 
@@ -5587,7 +6940,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11px;margin-top:4px;color:var(--text-muted);">
           <span>[${escapeHtml(sigFmt)}] 位: <strong style="color:var(--emerald);">${sig.startBit}</strong> (B${Math.floor(sig.startBit / 8)})</span>
           <span>→</span>
-          <span>DBC: <strong style="color:var(--blue);">${occ.dbcStartBit}|${sig.length}@${occ.dbcByteOrderFlag}${sig.signed ? "-" : "+"}</strong></span>
+          <span>DBC: <strong style="color:var(--blue);">${occ.dbcStartBit}|${sig.length}@${occ.dbcByteOrderFlag}${getDbcSignChar(sig)}</strong></span>
         </div>
       </div>`;
     }).join("");
@@ -5625,7 +6978,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
   function buildVerifyViewHtml() {
     const f = getActiveFile();
     if (!f || getCurrentMessages().length === 0) {
-      return `<div class="panel-card" style="padding:36px;text-align:center;color:var(--text-muted);">尚未加载协议数据，请先导入 Excel / CSV / DBC 文件或加载内置示例，系统将自动执行「原表格 ➔ DBC ➔ 还原表格」端到端一致性对比检测。</div>`;
+      return `<div class="panel-card" style="padding:36px;text-align:center;color:var(--text-muted);">尚未加载协议数据，请先导入 Excel / CSV / DBC / SYM 文件或加载内置示例，系统将自动执行「原表格 ➔ DBC ➔ 还原表格」端到端一致性对比检测。</div>`;
     }
 
     const ver = computeTableDbcTableVerification();
@@ -5813,7 +7166,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           if (!f || !ver) return;
           try {
             const xlsxBytes = await buildXlsxBytes([{ name: `${ver.sheetName}_DBC还原`, rows: ver.regeneratedRows2D }]);
-            const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc)$/i, "");
+            const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc|sym)$/i, "");
             const outName = `${cleanBase}_DBC逆向还原对比表.xlsx`;
             downloadBinaryBytes(xlsxBytes, outName);
             showToast("success", `已导出由 DBC 逆向还原生成的表格：${outName}`);
@@ -5850,7 +7203,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       const byteLen = isSymMode
         ? new TextEncoder().encode("\uFEFF" + (activeCode || "")).length
         : encodeTextBytes(activeCode || "", state.dbcExportEncoding, true).bytes.length;
-      badge.textContent = `输出: ${isSymMode ? "UTF-8 BOM (PCAN v6.0)" : state.dbcExportEncoding} · ${byteLen} Bytes · CRLF`;
+      badge.textContent = `输出: ${isSymMode ? "UTF-8 BOM (PCAN v6.0 · Enum= 标准语法)" : state.dbcExportEncoding} · ${byteLen} Bytes · CRLF`;
     }
     renderHeaderAndBars();
     renderSummaryCards();
@@ -5887,16 +7240,22 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (!rawSheet || !prevSchema) return;
 
         const nextColMap = Object.assign({}, prevSchema.colMap);
+        const nextColSources = Object.assign({}, prevSchema.colSources || {});
         document.querySelectorAll("[data-schema-col]").forEach((sel) => {
           const key = sel.getAttribute("data-schema-col");
           const v = parseInt(sel.value, 10);
-          if (v >= 0) nextColMap[key] = v;
-          else delete nextColMap[key];
+          if (v >= 0) {
+            if (prevSchema.colMap[key] !== v) nextColSources[key] = "manual";
+            nextColMap[key] = v;
+          } else {
+            delete nextColMap[key];
+            delete nextColSources[key];
+          }
         });
         const chkStrike = document.getElementById("chkFilterStrike");
         if (chkStrike) state.filterStrikethrough = chkStrike.checked;
 
-        const customSchema = Object.assign({}, prevSchema, { colMap: nextColMap });
+        const customSchema = Object.assign({}, prevSchema, { colMap: nextColMap, colSources: nextColSources });
         const reparsed = parseSheetWithSchema(rawSheet, customSchema, state.filterStrikethrough);
         f.sheetsData[sName] = reparsed.messages;
         f.sheetMeta[sName] = reparsed;
@@ -5932,7 +7291,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         const newId = "msg_" + Date.now();
         updateCurrentMessages((msgs) => [...msgs, {
           id: newId, name: `NEW_MSG_${cur.length + 1}`, msgType: "Normal", frameType: "Standard", sendType: "Cycle", msgDesc: "", format: "Intel", canId: "0x300", cycleTime: 100, dlc: 8, txNode: "ECU", rxNode: "VCU",
-          signals: [{ id: "sig_" + Date.now(), name: "New_Signal_1", desc: "新建信号", startByte: 0, startBit: 0, length: 8, factor: 1, offset: 0, min: 0, max: 255, rawMin: "0x0", rawMax: "0xFF", initVal: "0x0", unit: "", valDesc: "", signed: false }]
+          signals: [{ id: "sig_" + Date.now(), name: "New_Signal_1", desc: "新建信号", startByte: 0, startBit: 0, length: 8, factor: 1, offset: 0, min: 0, max: 255, rawMin: "0x0", rawMax: "0xFF", initVal: "0x0", unit: "", valDesc: "", signed: false, valueType: "Unsigned" }]
         }]);
         state.expandedMsgs[newId] = true;
         state.selectedMsgId = newId;
@@ -5975,7 +7334,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           const patch = { [field]: val };
           if (field === "canId") {
             const pId = parseCanIdSmart(val, m.frameType, false);
-            if (pId.id > 0x7ff && m.frameType !== "Extended") {
+            const hasTrailingX = /x$/i.test(String(val).trim()) && !/^0x$/i.test(String(val).trim());
+            if ((pId.id > 0x7ff || hasTrailingX) && m.frameType !== "Extended") {
               patch.frameType = "Extended";
               upgradedToExt = true;
             }
@@ -6015,14 +7375,22 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       };
     });
 
-    document.querySelectorAll("[data-sig-signed], [data-enum-edit]").forEach((el) => {
+    document.querySelectorAll("[data-sig-valtype], [data-enum-edit]").forEach((el) => {
       el.onchange = () => {
-        const signedField = el.hasAttribute("data-sig-signed");
-        const [msgId, sigId] = (signedField ? el.dataset.sigSigned : el.dataset.enumEdit).split("|");
+        const isValTypeField = el.hasAttribute("data-sig-valtype");
+        const [msgId, sigId] = (isValTypeField ? el.dataset.sigValtype : el.dataset.enumEdit).split("|");
+        let needReRender = false;
         let update;
         try {
-          update = signedField ? { signed: el.checked } :
-            { enumValues: parseStructuredCell(el.value.trim(), "DBC 值表 JSON", isEnumPair) ?? [] };
+          if (isValTypeField) {
+            const nextVt = el.value;
+            const isSignedNext = nextVt === "Signed" || nextVt === "IEEE Float" || nextVt === "IEEE Double";
+            update = { valueType: nextVt, signed: isSignedNext, _valTypeReviewed: true };
+            if (nextVt === "IEEE Float") { update.length = 32; update.rawMax = "0xFFFFFFFF"; needReRender = true; }
+            else if (nextVt === "IEEE Double") { update.length = 64; update.rawMax = "0xFFFFFFFFFFFFFFFF"; needReRender = true; }
+          } else {
+            update = { enumValues: parseStructuredCell(el.value.trim(), "DBC 值表 JSON", isEnumPair) ?? [], _enumReviewed: true };
+          }
         } catch (err) {
           showToast("error", err.message + "，保留原值");
           const sig = getCurrentMessages().find((m) => m.id === msgId)?.signals.find((s) => s.id === sigId);
@@ -6032,7 +7400,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         updateCurrentMessages((msgs) => msgs.map((m) => m.id !== msgId ? m : {
           ...m, signals: m.signals.map((s) => s.id === sigId ? { ...s, ...update } : s)
         }));
-        refreshDbcPreviewInPlace();
+        if (needReRender) renderWorkspace();
+        else refreshDbcPreviewInPlace();
       };
     });
 
@@ -6049,6 +7418,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
               if (s.id !== sId) return s;
               const nextSig = Object.assign({}, s, { [field]: field === "length" ? Math.max(1, val || 1) : val });
               if (field === "valDesc") nextSig.enumValues = undefined;
+              if (field === "factor" && Number.isFinite(Number(val)) && Number(val) !== 0) nextSig._factorReviewed = true;
+              if (field === "startBit" || field === "length") { nextSig._bitReviewed = true; nextSig._rowReviewed = true; }
+              if (field === "name") nextSig._rowReviewed = true;
               if (field === "startBit" && Number.isFinite(val) && val >= 0) {
                 nextSig.startByte = Math.floor(val / 8);
               }
@@ -6094,7 +7466,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             signals: [...m.signals, {
               id: `sig_${Date.now()}_${m.signals.length}`, name: `Signal_${m.signals.length + 1}`, desc: "自定义信号",
               format: defFmt, startByte: 0, startBit: 0, length: 1, factor: 1, offset: 0, min: 0, max: 1,
-              rawMin: "0x0", rawMax: "0x1", initVal: "0x0", unit: "", valDesc: "0:关闭\n1:开启", signed: false
+              rawMin: "0x0", rawMax: "0x1", initVal: "0x0", unit: "", valDesc: "0:关闭\n1:开启", signed: false, valueType: "Unsigned"
             }]
           });
           syncMessageFormatSummary(nextMsg);
@@ -6125,13 +7497,13 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const btnEmptyTpl = document.getElementById("btnEmptyDownloadTpl");
     if (btnEmptyTpl) btnEmptyTpl.onclick = () => downloadEmptyStandardTemplate();
 
-    // DBC / SYM dual-format panel events
+    // DBC / SYM dual-format panel events (independent dirty states so switching tabs never cross-contaminates)
     document.querySelectorAll("[data-code-fmt]").forEach((btn) => {
       btn.onclick = () => {
         const nextFmt = btn.getAttribute("data-code-fmt");
         if (state.codePreviewFormat !== nextFmt) {
           state.codePreviewFormat = nextFmt;
-          if (!state.isDbcDirty) syncGeneratedDbcFromCurrent();
+          syncGeneratedDbcFromCurrent(true);
           renderWorkspace();
         }
       };
@@ -6140,13 +7512,22 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const taDbc = document.getElementById("taDbcEditor");
     if (taDbc) {
       taDbc.oninput = () => {
-        if (state.codePreviewFormat === "sym") state.symEditorText = taDbc.value;
-        else state.dbcEditorText = taDbc.value;
-        if (!state.isDbcDirty) {
-          state.isDbcDirty = true;
-          renderWorkspace();
-          const nextTa = document.getElementById("taDbcEditor");
-          if (nextTa) nextTa.focus();
+        if (state.codePreviewFormat === "sym") {
+          state.symEditorText = taDbc.value;
+          if (!state.isSymDirty) {
+            state.isSymDirty = true;
+            renderWorkspace();
+            const nextTa = document.getElementById("taDbcEditor");
+            if (nextTa) nextTa.focus();
+          }
+        } else {
+          state.dbcEditorText = taDbc.value;
+          if (!state.isDbcDirty) {
+            state.isDbcDirty = true;
+            renderWorkspace();
+            const nextTa = document.getElementById("taDbcEditor");
+            if (nextTa) nextTa.focus();
+          }
         }
       };
     }
@@ -6258,7 +7639,11 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const f = getActiveFile();
     const msgs = getCurrentMessages();
     if (!f || msgs.length === 0) { showToast("error", "当前没有可导出的报文数据"); return; }
-    const { bytes, unmappedChars } = encodeTextBytes(state.dbcEditorText, state.dbcExportEncoding, true);
+    const safeSheet = sanitizeDbcIdentifier(f.activeSheetName || "Sheet1", "Sheet1");
+    const dbcText = (state.isDbcDirty && state.dbcEditorText.trim())
+      ? state.dbcEditorText
+      : generateDbcFromMessages(msgs, `CAN_Protocol_${safeSheet}`);
+    const { bytes, unmappedChars } = encodeTextBytes(dbcText, state.dbcExportEncoding, true);
     const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc|sym)$/i, "");
     const outName = `${cleanBase}_${f.activeSheetName || "Sheet1"}.dbc`;
     downloadBinaryBytes(bytes, outName);
@@ -6272,14 +7657,14 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     if (!f || msgs.length === 0) { showToast("error", "当前没有可导出的报文数据"); return; }
     const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc|sym)$/i, "");
     const title = `${cleanBase}_${f.activeSheetName || "Sheet1"}`;
-    const symText = (state.isDbcDirty && state.codePreviewFormat === "sym" && state.symEditorText.trim())
+    const symText = (state.isSymDirty && state.symEditorText.trim())
       ? state.symEditorText
       : generateSymFromMessages(msgs, title);
     // 强制携带 UTF-8 BOM (EF BB BF)，确保 PCAN Symbol Editor 6 打开中文注释与枚举 100% 无乱码
     const utf8BomBytes = new TextEncoder().encode("\uFEFF" + symText);
     const outName = `${title}.sym`;
     downloadBinaryBytes(utf8BomBytes, outName);
-    showToast("success", `已导出 PCAN Symbol v6.0 文件：${outName} (UTF-8 BOM 编码 · ${utf8BomBytes.length} Bytes)`);
+    showToast("success", `已导出 PCAN Symbol v6.0 文件：${outName} (标准 Enum= 语法 · UTF-8 BOM 编码 · ${utf8BomBytes.length} Bytes)`);
   };
 
   async function downloadEmptyStandardTemplate() {
