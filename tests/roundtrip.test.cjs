@@ -18,7 +18,7 @@ const api = runInNewContext(
   section('createPresetSheets', '   * 4. CAN 位序算法').split('\n  /*')[0] +
   section('normalizeByteOrder', '   * 5. 全局状态管理').replace(/\n  \/\*[^/]*$/, '') +
   section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
-  '(function () { let msgs; return { createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
+  '(function () { let msgs; return { createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, parseSheetWithSchema, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
 );
 
 const standardFixture = String.raw`BU_: TX ECU_A ECU_B
@@ -90,15 +90,19 @@ test('legacy flat table, exact English headers, and repeated names with differen
   assert.match(api.generateDbcFromMessages(msgs, 'test'), /BO_ 2147483939 A_2: 6/);
 });
 
-test('bad sign and mux data fail instead of being silently omitted', () => {
+test('bad sign and mux fall back with anomalies instead of failing', () => {
   const rows = api.messagesToSheetRows(api.parseDbcToMessages(standardFixture), 'flat');
   const signCol = rows[0].findIndex((h) => String(h).includes('数据类型') || String(h).includes('符号类型'));
   const muxCol = rows[0].findIndex((h) => String(h).includes('复用标记'));
   rows[1][signCol] = 'unknown';
-  assert.throws(() => api.parseRowsToMessages(rows), /无效符号类型/);
+  const parsed = api.parseSheetWithSchema(rows);
+  assert.ok(parsed.rowAnomalies.some((a) => a.kind === 'invalid_valtype'));
+  assert.equal(parsed.messages[0].signals[0].signed, false);
   rows[1][signCol] = 'Signed';
   rows[1][muxCol] = 'M7';
-  assert.throws(() => api.parseRowsToMessages(rows), /无效复用标记/);
+  const parsed2 = api.parseSheetWithSchema(rows);
+  assert.ok(parsed2.rowAnomalies.some((a) => a.kind === 'invalid_mux'));
+  assert.equal(parsed2.messages[0].signals[0].mux || '', '');
 });
 
 test('public demos use invented nodes and preserve frame semantics', () => {
