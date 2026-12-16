@@ -160,3 +160,24 @@ test('ECU matrix columns with dash placeholders and tick/Y receiver marks are ke
   ]);
   assert.equal(JSON.stringify(yMsgs.map((m) => [m.txNode, m.rxNode])), JSON.stringify([['VCU', 'AC'], ['AC', 'VCU']]));
 });
+
+test('abbreviated 报文名/信号名/因子 headers and unknown name columns are not swapped', () => {
+  const rows = [
+    ['报文名', '报文ID', '周期', '信号名', '起始位', '信号长度', '字节序', '数据类型', '因子', '偏移', '最小值', '最大值', '单位'],
+    ['VCU_Status', '0x100', '100', 'VehicleSpeed', '0', '16', 'Intel', 'Unsigned', '0.01', '0', '0', '655.35', 'km/h'],
+    ['VCU_Status', '0x100', '100', 'MotorTemp', '16', '8', 'Intel', 'Signed', '1', '0', '-128', '127', 'degC'],
+    ['AC_Status', '0x200', '500', 'FanSpeed', '0', '8', 'Intel', 'Unsigned', '1', '0', '0', '255', '%'],
+    ['AC_Status', '0x200', '500', 'CabinTemp', '8', '8', 'Intel', 'Signed', '0.5', '-40', '-40', '87.5', 'degC']
+  ];
+  const msgs = api.parseRowsToMessages(rows);
+  assert.equal(msgs[0].name, 'VCU_Status');
+  assert.equal(msgs[0].signals.map((s) => s.name).join(','), 'VehicleSpeed,MotorTemp');
+  assert.equal(msgs[0].signals[0].factor, 0.01);
+  // 表头完全不认识时，内容画像应靠重复率区分报文名列与信号名列，而不是先到先得
+  const unknown = rows.map((r) => r.slice());
+  unknown[0][0] = '列A';
+  unknown[0][3] = '列D';
+  const msgs2 = api.parseRowsToMessages(unknown);
+  assert.equal(msgs2[0].name, 'VCU_Status');
+  assert.equal(msgs2[0].signals.map((s) => s.name).join(','), 'VehicleSpeed,MotorTemp');
+});

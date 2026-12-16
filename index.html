@@ -3529,9 +3529,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     { key: "frameType",  label: "帧类型(Std/Ext)", exact: ["帧类型", "帧格式", "frametype", "frameformat", "idtype"], substr: ["帧类型", "frametype"], excludes: ["send", "发送", "byteorder"] },
     { key: "sendType",   label: "报文发送类型", exact: ["报文发送类型", "发送类型", "发送方式", "msgsendtype", "sendtype", "transmittype"], substr: ["报文发送类型", "发送方式", "msgsendtype", "transmittype"], excludes: ["signal", "信号"] },
     { key: "canId",      label: "报文标识符(ID)", exact: ["报文标识符", "消息标识符", "报文id", "消息id", "帧id", "canid", "messageid", "msgid", "id", "标识符", "arbitrationid"], substr: ["报文标识符", "消息标识符", "报文id", "消息id", "帧id", "canid", "messageid", "msgid", "frameid", "arbitrationid"], excludes: ["spn", "pgn", "type", "类型"] },
-    { key: "msgName",    label: "报文名称", exact: ["报文名称", "消息名称", "帧名称", "messagename", "msgname", "framename", "message"], substr: ["报文名称", "消息名称", "帧名称", "messagename", "msgname", "framename"], excludes: ["id", "type", "send", "cycle", "length", "fast", "delay", "reption", "desc", "comment", "类型", "周期", "长度", "描述", "注释"] },
+    { key: "msgName",    label: "报文名称", exact: ["报文名称", "报文名", "消息名称", "消息名", "帧名称", "帧名", "messagename", "msgname", "framename", "message"], substr: ["报文名称", "报文名", "消息名称", "消息名", "帧名称", "帧名", "messagename", "msgname", "framename"], excludes: ["id", "type", "send", "cycle", "length", "fast", "delay", "reption", "desc", "comment", "类型", "周期", "长度", "描述", "注释"] },
     { key: "msgDesc",    label: "报文注释/描述", exact: ["报文描述", "报文注释", "消息描述", "报文说明", "msgcomment", "messagedescription", "msgdesc", "messagecomment"], substr: ["报文描述", "报文注释", "消息描述", "报文说明", "msgcomment", "messagedescription", "msgdesc", "messagecomment"], excludes: [] },
-    { key: "sigName",    label: "信号名称", exact: ["信号名称", "signalname", "signame", "signal"], substr: ["信号名称", "signalname", "signame"], excludes: ["description", "value", "min", "max", "length", "send", "type", "group", "描述", "值", "最小", "最大", "长度", "发送", "类型"] },
+    { key: "sigName",    label: "信号名称", exact: ["信号名称", "信号名", "signalname", "signame", "signal"], substr: ["信号名称", "信号名", "signalname", "signame"], excludes: ["description", "value", "min", "max", "length", "send", "type", "group", "描述", "值", "最小", "最大", "长度", "发送", "类型"] },
     { key: "sigLength",  label: "信号长度(Bit)", exact: ["信号长度", "位长", "位宽", "length", "bitlength", "signallength", "size", "bits"], substr: ["信号长度", "数据长度bit", "长度bit", "size长度", "sizebits", "datasize数据长度", "位长", "位宽", "signallength", "bitlength", "datalengthbits"], excludes: ["msg", "message", "报文", "消息", "byte", "字节"] },
     { key: "startBit",   label: "起始位/信号位置", exact: ["起始位", "信号位置", "位位置", "startbit", "bitposition", "bitpos", "lsb", "msb"], substr: ["起始位", "信号位置", "位位置", "startbit", "bitposition", "bitpos"], excludes: ["length", "size", "byteorder", "长度"] },
     { key: "startByte",  label: "起始字节", exact: ["起始字节", "字节位置", "startbyte", "bytepos", "byte"], substr: ["起始字节", "字节位置", "startbyte", "bytepos"], excludes: ["order", "length", "排列", "长度"] },
@@ -3540,7 +3540,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     { key: "dlc",        label: "报文长度(DLC)", exact: ["报文长度", "消息长度", "数据长度", "字节长度", "dlc", "msglength", "messagelength"], substr: ["报文长度", "消息长度", "字节长度", "dlc", "msglength", "messagelength"], excludes: ["bit", "signal", "信号"] },
     { key: "valDesc",    label: "信号值描述/编码", exact: ["信号值描述", "编码方式", "值描述", "信号值定义", "枚举描述", "signalvaluedescription", "valuedescription", "coding", "valuetable", "values"], substr: ["信号值描述", "信号值定义", "编码方式", "值描述", "枚举描述", "signalvaluedescription", "valuedescription", "coding", "valuetable"], excludes: ["json"] },
     { key: "sigDesc",    label: "信号描述", exact: ["信号描述", "信号说明", "信号含义", "功能描述", "signaldescription", "description"], substr: ["信号描述", "信号说明", "信号含义", "signaldescription"], excludes: ["value", "值", "msg", "message", "报文"] },
-    { key: "factor",     label: "精度/Factor", exact: ["精度", "分辨率", "系数", "比例因子", "品质因数", "factor", "resolution", "scale", "slope"], substr: ["精度", "分辨率", "比例因子", "品质因数", "factor", "resolution"], excludes: [] },
+    { key: "factor",     label: "精度/Factor", exact: ["精度", "分辨率", "系数", "因子", "比例因子", "品质因数", "factor", "resolution", "scale", "slope"], substr: ["精度", "分辨率", "比例因子", "品质因数", "factor", "resolution"], excludes: [] },
     { key: "offset",     label: "偏移量/Offset", exact: ["偏移量", "偏移", "offset", "bias"], substr: ["偏移量", "偏移", "offset", "bias"], excludes: [] },
     { key: "rawMin",     label: "总线最小值(Raw)", exact: ["总线最小值", "原始最小值", "rawmin", "busmin", "signalminvalue"], substr: ["总线最小值", "原始最小值", "mincomputervalue", "signalminvaluehex", "signalminvalue", "rawmin", "busmin"], excludes: ["phy", "physical", "物理"] },
     { key: "rawMax",     label: "总线最大值(Raw)", exact: ["总线最大值", "总线值最大值", "原始最大值", "rawmax", "busmax", "signalmaxvalue"], substr: ["总线最大值", "总线值最大值", "原始最大值", "maxcomputervalue", "signalmaxvaluehex", "signalmaxvalue", "rawmax", "busmax"], excludes: ["phy", "physical", "物理"] },
@@ -3987,12 +3987,13 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       case "invalidVal":
         return (p.sigHits > 0 && (p.hexRangeRate > 0.1 || p.hexLitRate >= 0.5)) ? (0.65 + (p.hexRangeRate > 0.1 ? 0.25 : 0)) : 0;
       case "sigName":
+        // 信号名逐行不同、报文名整组重复：用 distinct 比例区分，避免报文名列被误抢为信号名
         return (p.sigHits > 0 && !p.isMsgLevelSparse && p.numRate < 0.15 && p.srRate < 0.3 && (p.cIdentRate >= 0.4 || (p.cnTextRate > 0 && p.valDescRate < 0.2)))
-          ? (0.65 + p.cIdentRate * 0.3)
+          ? Math.min(1, 0.6 + p.cIdentRate * 0.25 + (p.distinctCount / Math.max(1, p.nonEmpty)) * 0.15)
           : 0;
       case "msgName":
         return (p.msgHits > 0 && p.numRate < 0.15 && p.hexIdRate < 0.2 && p.srRate < 0.3 && (p.isMsgLevelSparse || p.distinctCount <= Math.max(2, p.nonEmpty / 2)))
-          ? (0.65 + (p.isMsgLevelSparse ? 0.25 : 0))
+          ? Math.min(1, 0.65 + (p.isMsgLevelSparse ? 0.25 : (1 - p.distinctCount / Math.max(1, p.nonEmpty)) * 0.3))
           : 0;
       case "sigDesc":
       case "comment":
