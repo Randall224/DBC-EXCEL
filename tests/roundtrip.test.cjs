@@ -133,3 +133,26 @@ test('value-table text with negative, single, or semicolon-separated entries sur
   sig.valDesc = '0:Off;1:On';
   assert.match(api.generateDbcFromMessages(msgs, 'test'), /VAL_ 291 Temperature 0 "Off" 1 "On" ;/);
 });
+
+test('ECU matrix columns with dash placeholders and tick/Y receiver marks are kept', () => {
+  const header = ['Msg Name', 'Msg ID', 'Signal Name', 'Start Bit', 'Bit Length', 'Byte Order', 'VCU', 'AC', 'PTC'];
+  const msgs = api.parseRowsToMessages([
+    header,
+    ['Cmd1', '0x123', 'TempSet', '0', '8', 'Intel', 'S', '√', '-'],
+    ['Sts1', '0x124', 'Mode', '0', '4', 'Intel', 'R', 'S', '√'],
+    ['Sts2', '0x125', 'Mode2', '0', '4', 'Intel', '-', 'R', 'S']
+  ]);
+  assert.equal(JSON.stringify(msgs.map((m) => [m.name, m.txNode, m.rxNode])), JSON.stringify([
+    ['Cmd1', 'VCU', 'AC'],
+    ['Sts1', 'AC', 'VCU,PTC'],
+    ['Sts2', 'PTC', 'AC']
+  ]));
+  assert.equal(msgs[0].signals[0].rxNode, 'AC');
+
+  const yMsgs = api.parseRowsToMessages([
+    header,
+    ['Cmd1', '0x123', 'TempSet', '0', '8', 'Intel', 'S', 'Y', '-'],
+    ['Sts1', '0x124', 'Mode', '0', '4', 'Intel', 'Y', 'S', '-']
+  ]);
+  assert.equal(JSON.stringify(yMsgs.map((m) => [m.txNode, m.rxNode])), JSON.stringify([['VCU', 'AC'], ['AC', 'VCU']]));
+});

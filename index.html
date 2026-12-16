@@ -3393,7 +3393,10 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     "event", "事件", "fast", "快速", "reption", "次数", "delay", "延时",
     "inactive", "非使能", "invalid", "无效", "error", "故障", "substitute", "替代"
   ];
-  const VALID_SR_MARKS = new Set(["S", "R", "TX", "RX", "SEND", "RECEIVE", "S/R", "R/S", "T"]);
+  // 与 extractTxAndRxFromRow 实际识别的收发标记保持一致（√ / Y 表示接收）
+  const VALID_SR_MARKS = new Set(["S", "R", "TX", "RX", "SEND", "RECEIVE", "S/R", "R/S", "T", "Y", "√"]);
+  // 矩阵里表示"不参与"的占位符：嗅探时忽略，不能因此否决整列节点
+  const NON_SR_PLACEHOLDERS = new Set(["-", "—", "–", "/", "N/A", "NA", "×"]);
 
   // 通用收发节点矩阵嗅探：同时兼容双表头 `ECU:xxx` 与单行表头无前缀节点列（如 PTC ~ AC 填小写 s / r）
   function sniffEcuMatrixColumns(rows2D, headerRowIdx, hasDualHeader, dataStartRow, mappedColsSet) {
@@ -3421,8 +3424,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       for (let r = dataStartRow; r < Math.min(rows2D.length, dataStartRow + 150); r++) {
         const row = rows2D[r];
         if (row && c < row.length) {
-          const v = String(row[c] ?? "").trim();
-          if (v !== "") sampledVals.push(v.toUpperCase());
+          const v = String(row[c] ?? "").trim().toUpperCase();
+          if (v !== "" && !NON_SR_PLACEHOLDERS.has(v)) sampledVals.push(v);
         }
       }
       const strippedHeader = rawH.replace(/[（(][^()（）]*[\u4e00-\u9fff]+[^()（）]*[)）]/g, "").trim();
