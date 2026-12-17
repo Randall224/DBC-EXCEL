@@ -2471,22 +2471,25 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     }
     depths[text.length] = d;
 
-    const tokenRegex = /(^|[\r\n]|[;；,，]|[ \t]+)(?:((?:0x[0-9a-fA-F]+|\d+)[ \t]*(?:[-~～]|至|到)[ \t]*(?:0x[0-9a-fA-F]+|\d+)[ \t]*[:：=]?|bi?t[ \t]*\d+(?:[ \t]*[-~～][ \t]*\d+)?[ \t]*[:：;；]|(?:其他|其它|其余|others?|default)[ \t]*[:：=])|=?[ \t]*(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]*[:：=][ \t]*|=[ \t]*(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]+|(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]+(?![-~～=<>+*/]|至|到))/gi;
+    const tokenRegex = /(^|[\r\n]|[;；,，]|[ \t]+)(?:((?:0x[0-9a-fA-F]+|\d+)[ \t]*(?:[-~～]|至|到)[ \t]*(?:0x[0-9a-fA-F]+|\d+)[ \t]*[:：=]?|(?:其他|其它|其余|others?|default)[ \t]*[:：=])|bi?t[ \t]*(\d+)(?:[ \t]*[-~～][ \t]*(\d+))?[ \t]*[:：;；]|=?[ \t]*(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]*[:：=][ \t]*|=[ \t]*(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]+|(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]+(?![-~～=<>+*/]|至|到))/gi;
 
     const tokens = [];
     let m;
     while ((m = tokenRegex.exec(text)) !== null) {
-      const [, lead, stopTok, k1, k2, k3] = m;
+      const [, lead, stopTok, bitN, bitRangeEnd, k1, k2, k3] = m;
       const keyPos = m.index + lead.length;
       if (depths[keyPos] > 0) continue;
       if (k3 !== undefined && m.index !== 0 && lead !== "\r" && lead !== "\n") continue;
       if ((lead[0] === " " || lead[0] === "\t") && m.index > 0 && "-~～*+/".includes(text[m.index - 1])) continue;
+      // BitN: 标签 是位域说明，生成 key=1<<N 的枚举项；BitN-M 多位域不展开（同一标签对应多个比特会误导），按 stop 处理
+      const isBit = bitN !== undefined && bitRangeEnd === undefined;
       tokens.push({
         start: m.index,
         end: m.index + m[0].length,
-        isStop: stopTok !== undefined,
-        rawKey: k1 ?? k2 ?? k3,
-        isExplicit: k1 !== undefined || k2 !== undefined
+        isStop: stopTok !== undefined || (bitN !== undefined && !isBit),
+        rawKey: isBit ? String(2 ** Number(bitN)) : (k1 ?? k2 ?? k3),
+        isExplicit: k1 !== undefined || k2 !== undefined || isBit,
+        isBit
       });
     }
 
@@ -2499,7 +2502,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       if (tok.isExplicit) hasExplicit = true;
       const nextStart = i + 1 < tokens.length ? tokens[i + 1].start : text.length;
       const chunk = text.slice(tok.end, nextStart).split(/[\r\n;；]/)[0];
-      const label = chunk.trim().replace(/[;；,，。]+$/, "").trim();
+      let label = chunk.trim().replace(/[;；,，。]+$/, "").trim();
+      if (tok.isBit) label = label.replace(/[（(][^（）()]*[）)]\s*$/, "").trim();
       if (!label || /^度/.test(label)) continue;
       const numKey = parseHexOrDec(tok.rawKey, NaN);
       if (!Number.isNaN(numKey) && !seenKeys.has(numKey)) {

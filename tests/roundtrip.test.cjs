@@ -181,3 +181,15 @@ test('abbreviated 报文名/信号名/因子 headers and unknown name columns ar
   assert.equal(msgs2[0].name, 'VCU_Status');
   assert.equal(msgs2[0].signals.map((s) => s.name).join(','), 'VehicleSpeed,MotorTemp');
 });
+
+test('bitfield value descriptions become enum options keyed by bit value', () => {
+  const msgs = api.parseDbcToMessages(standardFixture, 'Motorola LSB');
+  const sig = msgs[0].signals[0];
+  sig.enumValues = undefined;
+  sig.valDesc = '0x00: 无故障\nBit0: IGBT故障(ErrorLevel=3)\nBit1: 高压过压(ErrorLevel=2)\nBit2: 高压欠压\nBit10: 通信故障';
+  assert.match(api.generateDbcFromMessages(msgs, 'test'),
+    /VAL_ 291 Temperature 0 "无故障" 1 "IGBT故障" 2 "高压过压" 4 "高压欠压" 1024 "通信故障" ;/);
+  // Range descriptions stay a single explicit entry, not 64 expanded options.
+  sig.valDesc = '00: 无编号\n01-64: PTC 编号 (PTC_1 为1)';
+  assert.match(api.generateDbcFromMessages(msgs, 'test'), /VAL_ 291 Temperature 0 "无编号" ;/);
+});
