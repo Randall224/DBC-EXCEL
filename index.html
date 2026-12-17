@@ -2460,20 +2460,54 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
   function extractValTable(valDesc) {
     if (!valDesc) return [];
     const text = String(valDesc);
+    const depths = new Uint16Array(text.length + 1);
+    let d = 0;
+    for (let i = 0; i < text.length; i++) {
+      depths[i] = d;
+      const ch = text[i];
+      if (ch === "\r" || ch === "\n") d = 0;
+      else if (ch === "(" || ch === "（") d++;
+      else if (ch === ")" || ch === "）") d = Math.max(0, d - 1);
+    }
+    depths[text.length] = d;
+
+    const tokenRegex = /(^|[\r\n]|[;；,，]|[ \t]+)(?:((?:0x[0-9a-fA-F]+|\d+)[ \t]*(?:[-~～]|至|到)[ \t]*(?:0x[0-9a-fA-F]+|\d+)[ \t]*[:：=]?|bi?t[ \t]*\d+(?:[ \t]*[-~～][ \t]*\d+)?[ \t]*[:：;；]|(?:其他|其它|其余|others?|default)[ \t]*[:：=])|=?[ \t]*(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]*[:：=][ \t]*|=[ \t]*(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]+|(0x[0-9a-fA-F]+|-?\d+)(?![%\w.~～-])[ \t]+(?![-~～=<>+*/]|至|到))/gi;
+
+    const tokens = [];
+    let m;
+    while ((m = tokenRegex.exec(text)) !== null) {
+      const [, lead, stopTok, k1, k2, k3] = m;
+      const keyPos = m.index + lead.length;
+      if (depths[keyPos] > 0) continue;
+      if (k3 !== undefined && m.index !== 0 && lead !== "\r" && lead !== "\n") continue;
+      if ((lead[0] === " " || lead[0] === "\t") && m.index > 0 && "-~～*+/".includes(text[m.index - 1])) continue;
+      tokens.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        isStop: stopTok !== undefined,
+        rawKey: k1 ?? k2 ?? k3,
+        isExplicit: k1 !== undefined || k2 !== undefined
+      });
+    }
+
     const entries = [];
     const seenKeys = new Set();
-    const regex = /(?:^|[\s,;，；\n])=?\s*(-?\d+|0x[0-9a-fA-F]+)(?![%\d.~-])\s*(?:[:：]\s*|\s+)([^\n\r0-9=:：]+?)(?=(?:\s*[;；,，]?\s*=?\s*(?:-?\d+|0x[0-9a-fA-F]+)\s*[:：])|(?:\s+[^\s0-9]+[:：])|[\n\r;；]|$)/g;
-    let match;
-    while ((match = regex.exec(text)) !== null) {
-      let label = match[2].trim().replace(/[;；,，。]+$/, "").trim();
+    let hasExplicit = false;
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.isStop) continue;
+      if (tok.isExplicit) hasExplicit = true;
+      const nextStart = i + 1 < tokens.length ? tokens[i + 1].start : text.length;
+      const chunk = text.slice(tok.end, nextStart).split(/[\r\n;；]/)[0];
+      const label = chunk.trim().replace(/[;；,，。]+$/, "").trim();
       if (!label || /^度/.test(label)) continue;
-      const numKey = parseHexOrDec(match[1], NaN);
+      const numKey = parseHexOrDec(tok.rawKey, NaN);
       if (!Number.isNaN(numKey) && !seenKeys.has(numKey)) {
         seenKeys.add(numKey);
         entries.push({ key: numKey, label });
       }
     }
-    return entries.length >= 2 || (entries.length === 1 && /-?\d+\s*[:：]/.test(text)) ? entries : [];
+    return (entries.length >= 2 || (entries.length === 1 && hasExplicit)) ? entries : [];
   }
 
   function packStructuredSignalComment(sig) {
@@ -3832,7 +3866,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (muxMarker.test(raw)) muxHits++;
         if (/^\d+\s*[-~]\s*\d+(?:[\s,;/]+\d+\s*[-~]\s*\d+)*$/.test(raw)) bitRangeHits++;
         if (/^(?:byte\s*|b)\d+\s*[.:]?\s*(?:bit\s*|b)\d+$/i.test(raw) || /^\d+\.[0-7]$/.test(raw)) byteDotBitHits++;
-        if (/(?:^|[\s,;，；\n])=?\s*(?:-?\d+|0x[0-9a-fA-F]+|bit\s*\d+)\s*[:：=]\s*[^\s\d]/.test(raw)) valDescHits++;
+        if (/(?:^|[\s,;，；\n])=?\s*(?:0x[0-9a-fA-F]+|-?\d+|bi?t\s*\d+)(?![%\w.~～-])\s*[:：=]\s*\S/i.test(raw) || extractValTable(raw).length >= 2) valDescHits++;
         if (COMMON_AUTO_UNITS.has(lower) || COMMON_AUTO_UNITS.has(raw)) unitHits++;
         if (/^0x[0-9a-fA-F]+$/i.test(raw)) hexLitHits++;
         if (/^0x[0-9a-fA-F]+\s*[-~]\s*0x[0-9a-fA-F]+$/i.test(raw)) { hexLitHits++; hexRangeHits++; }
