@@ -328,3 +328,24 @@ test('mux dependency checks allow shared parents and detect self and indirect cy
     {...root,muxRules:[['Sub','1-1']]}, {name:'Sub',mux:'m1M'}
   ]}), /循环.*Top.*Sub.*Top/);
 });
+
+test('SYM length provenance distinguishes implicit, inherited and explicit zero', () => {
+  const head = '{SENDRECEIVE}\n[Tile]\nID=123h\n';
+  const [implicit] = api.parseSymToMessages(head+'Var=X unsigned 0,8');
+  assert.equal(implicit.dlc, 8);
+  assert.match(implicit.symNotices[0], /第 2 行.*默认值 8/);
+  const [empty] = api.parseSymToMessages(head+'Len=0');
+  assert.equal(empty.dlc, 0);
+  assert.equal(empty.symNotices, undefined);
+  const [inherited] = api.parseSymToMessages(head+'Mux=P_1 0,8 1\nVar=X unsigned 8,8\n[Tile]\nLen=2\nMux=P_2 0,8 2\nVar=Y unsigned 8,8');
+  assert.match(inherited.symNotices[0], /第 2 行.*第 7 行.*2 字节/);
+});
+
+test('SYM repeated selector values report both lines and retain compatible variables', () => {
+  const input = '{SENDRECEIVE}\n[Tile]\nID=123h\nLen=3\nMux=P_1 0,8 1\nVar=X unsigned 8,8\n[Tile]\nLen=3\nMux=Alt 0,8 01h\nVar=Y unsigned 16,8';
+  const [msg] = api.parseSymToMessages(input);
+  assert.match(msg.symNotices[0], /选择值 1.*第 5 行.*第 9 行.*合并/);
+  assert.equal(msg.signals.filter(s=>s.mux==='m1').length, 2);
+  assert.equal(api.parseSymToMessages(input.replace('01h','2'))[0].symNotices, undefined);
+  assert.throws(()=>api.parseSymToMessages(input.replace('Y unsigned','X signed')), /属性冲突/);
+});

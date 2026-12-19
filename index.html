@@ -3206,6 +3206,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     // 2. 解析 {SEND} / {RECEIVE} / {SENDRECEIVE} 报文与信号区块
     const messagesList = [];
     const symNameMap = new Map();
+    // 按原始报文段记录来源，避免把解析器的默认值当作文件中的显式声明。
+    const sources = new Map();
+    let headerLine = 0;
     let currentMsg = null;
     let currentMuxBranch = "";
     let direction = "";
@@ -3246,6 +3249,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
 
       const symHeaderMatch = trimmed.match(/^\[([^\]]+)\]\s*(?:\/\/.*)?$/);
       if (symHeaderMatch) {
+        headerLine = lineNo;
         const symName = sanitizeDbcIdentifier(symHeaderMatch[1].trim(), "MSG");
         currentMuxBranch = "";
         if (symNameMap.has(symName.toLowerCase())) {
@@ -3269,10 +3273,12 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
             rxNode: "Vector__XXX",
             signals: []
           };
+          sources.set(currentMsg, { missing: new Set(), muxLines: new Map(), notices: [] });
           symNameMap.set(symName.toLowerCase(), currentMsg);
           messagesList.push(currentMsg);
           justOpenedMsgHeader = true;
         }
+        sources.get(currentMsg).missing.add(headerLine);
         continue;
       }
 
@@ -3332,6 +3338,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (len > 64 || (currentMsg.hasLen && len !== currentMsg.dlc)) {
           fail(lineNo, currentMsg.name + " 长度超限或各分支长度不一致，暂不支持可变长度");
         }
+        const source = sources.get(currentMsg);
+        source.missing.delete(headerLine);
+        source.lenLine ??= lineNo;
         currentMsg.hasLen = true;
         currentMsg.dlc = len;
         continue;
@@ -3362,7 +3371,14 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           fail(lineNo, "复用值超出选择器范围");
         }
         currentMuxBranch = `m${mVal}`;
-        (currentMsg._muxBranchesSeen ??= new Set()).add(currentMuxBranch);
+        const source = sources.get(currentMsg);
+        const first = source.muxLines.get(mVal);
+        if (first !== undefined) {
+          source.notices.push("选择值 " + mVal + " 在第 " + first + " 行和第 " + lineNo +
+            " 行重复，转换时按同一分支合并，请核对分支名和变量");
+        } else {
+          source.muxLines.set(mVal, lineNo);
+        }
         if (!currentMsg.signals.some((s) => s.mux === "M")) {
           const mLen = Math.max(1, Number(mLenStr) || 1);
           const mSymStart = Number(mStartStr) || 0;
@@ -3538,7 +3554,14 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     messagesList.forEach((m) => {
       if (!m.hasId) fail(m.sourceLine, m.name + " 缺少 ID");
       if (parseCanIdSmart(m.canId, m.frameType).error) fail(m.sourceLine, "ID 与帧类型冲突");
-      const branches = m._muxBranchesSeen;
+      const source = sources.get(m);
+      if (source.missing.size) {
+        const line = source.missing.values().next().value;
+        const origin = source.lenLine ? "沿用第 " + source.lenLine + " 行的 " : "使用工具默认值 ";
+        source.notices.unshift("第 " + line + " 行报文段未写 Len，导入时" + origin + m.dlc + " 字节");
+      }
+      if (source.notices.length) m.symNotices = source.notices;
+      const branches = source.muxLines;
       const selector = m.signals.find(s => s.mux === "M");
       const active = new Set();
       for (const s of m.signals) {
@@ -3554,8 +3577,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         }
         delete s._muxSeen;
       }
-      if (branches && active.size !== branches.size) fail(m.sourceLine, m.name + " 存在没有专属变量的分支，无法保留完整选择条件");
-      delete m._muxBranchesSeen;
+      if (active.size !== branches.size) fail(m.sourceLine, m.name + " 存在没有专属变量的分支，无法保留完整选择条件");
       m.msgType = normalizeMsgType(m.msgType);
       m.sendType = normalizeSendType(m.sendType, m.cycleTime);
     });
@@ -6345,13 +6367,18 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
   }
 
   // 菜单和下载共用同一检查。点击时重新读取当前工作表和草稿。
-  function exportBlockReason(target) {
+  function exportBlockReason(target, notices) {
     const f = getActiveFile();
     if (!f || !getCurrentMessages().length) return "当前没有可导出的报文";
     const sheets = target === "xlsx" ? Object.keys(f.sheetsData) : [f.activeSheetName];
     for (const sheet of sheets) {
       const msgs = f.sheetsData[sheet];
       const draft = f.drafts?.get(sheet);
+      const collectNotices = messages => {
+        for (const msg of messages) {
+          for (const note of msg.symNotices || []) notices.push("「" + sheet + "」" + msg.name + "：" + note);
+        }
+      };
       const stop = reason => "「" + sheet + "」" + reason;
       if (draft && Object.keys(draft).some(k => k !== target)) return stop("有未同步源码，请先解析同步至表格");
       if (draft && Object.hasOwn(draft, target)) {
@@ -6361,6 +6388,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           if (target === "dbc" && encodeTextBytes(draft.dbc, state.dbcExportEncoding, true).unmappedChars.length) {
             return stop("当前编码将丢失字符，请选择 UTF-8");
           }
+          collectNotices(parsed);
           const issue = firstConversionIssue(parsed, target);
           if (issue) return stop(issue);
           const fatal = computeDiagnostics(parsed).items.find(d => d.level === "error");
@@ -6368,6 +6396,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         } catch (err) { return stop(err.message); }
         continue;
       }
+      collectNotices(msgs);
       const active = getActiveRowAnomalies(f.sheetMeta?.[sheet], msgs);
       if (active.length) return stop(active[0].detail);
       const issue = firstConversionIssue(msgs, target);
@@ -6394,8 +6423,13 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
 
   function checkExport(target) {
     try {
-      const reason = exportBlockReason(target);
+      const notices = [];
+      const reason = exportBlockReason(target, notices);
       if (reason) return { reason, label: "已阻止 · " + reason };
+      if (notices.length) {
+        const more = notices.length > 1 ? "（共 " + notices.length + " 项）" : "";
+        return { reason: "", label: "待核验 · " + notices[0] + more, detail: notices.join("\n") };
+      }
       const checked = target === "dbc" && !state.isDbcDirty;
       return { reason: "", label: checked
         ? "已核验 · DBC 支持字段未发现差异"
@@ -6417,6 +6451,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       const hint = document.getElementById("risk-" + target);
       const result = checkExport(target);
       hint.textContent = result.label;
+      hint.title = result.detail || "";
       hint.style.color = result.reason ? "var(--rose)" : "var(--text-muted)";
     }
   }
