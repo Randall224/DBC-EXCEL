@@ -3584,6 +3584,57 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     return messagesList;
   }
 
+  function isFdFormat(value) {
+    const label = String(value ?? "").toUpperCase().replace(/[\s_-]/g, "");
+    return label.includes("CANFD") || /^(?:STANDARD|EXTENDED|STD|EXT|标准帧?|扩展帧?)?FD$/.test(label);
+  }
+
+  // 属性枚举的顺序由文件定义。声明中列出 FD 选项不代表报文使用 FD。
+  function markDbcFrameFormats(text, messages) {
+    const definition = text.match(/^[ \t]*BA_DEF_\s+BO_\s+"VFrameFormat"\s+ENUM\s+([^;]+);/im);
+    const labels = definition && Array.from(definition[1].matchAll(/"([^"]*)"/g), m => m[1]);
+    const assignments = new Map();
+    let defaultFrame, defaultBus, bus;
+    const attrs = /^[ \t]*(BA_DEF_DEF_|BA_)\s+"(VFrameFormat|BusType)"\s+(?:BO_\s+(\d+)\s+)?(?:"([^"]*)"|(\d+))\s*;/gim;
+    for (const match of text.matchAll(attrs)) {
+      const [,kind,key,id,quoted,number] = match;
+      const attr = { value: quoted ?? number, index: match.index };
+      if (key.toLowerCase() === "bustype") {
+        if (kind.toUpperCase() === "BA_") bus = attr;
+        else defaultBus = attr;
+      } else if (id !== undefined) assignments.set(Number(id), attr);
+      else defaultFrame = attr;
+    }
+    const network = bus ?? defaultBus;
+    const lineAt = index => text.slice(0, index).split("\n").length;
+    if (isFdFormat(network?.value)) {
+      const issue = { row: lineAt(network.index), reason: "BusType=" + network.value };
+      for (const msg of messages) msg.frameIssue = issue;
+      return;
+    }
+    for (const msg of messages) {
+      const frame = assignments.get(msg.dbcId) ?? defaultFrame;
+      if (!frame) continue;
+      const numeric = /^\d+$/.test(frame.value);
+      const label = numeric ? labels?.[Number(frame.value)] : frame.value;
+      if (isFdFormat(label) || (numeric && !label && !["0","1"].includes(frame.value))) {
+        msg.frameIssue = { row: lineAt(frame.index), reason: "VFrameFormat=" + (label || frame.value + "（枚举未解析）") };
+      }
+    }
+  }
+
+  function frameExportIssue(msgs) {
+    for (const msg of msgs) {
+      const issue = msg.frameIssue;
+      if (!issue && !(Number(msg.dlc) > 8)) continue;
+      const row = issue?.row || msg.excelRow || msg.sourceLine;
+      const where = row ? "第 " + row + " 行 " : "当前表格 ";
+      const reason = issue?.reason || "载荷 " + msg.dlc + " 字节，超出经典 CAN 的 8 字节上限";
+      return where + msg.name + "：" + reason + "。当前模板无法保留 CAN FD 帧语义，请保留原文件";
+    }
+    return "";
+  }
+
   // Vector DBC 反向解析入模引擎（使用多报文数组字典防止同 ID 覆盖丢失属性，完整解包备注与无效值至标准模板）
   function parseDbcToMessages(dbcText, targetMotorolaFormat) {
     const motoFmt = normalizeByteOrder(targetMotorolaFormat) === "motor_msb" ? "Motorola MSB" : "Motorola LSB";
@@ -3831,6 +3882,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       });
     }
 
+    markDbcFrameFormats(dbcText, messagesList);
     return messagesList;
   }
 
@@ -5030,6 +5082,14 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     }
 
     const rows2D = baseSchema.resolvedRows || rawRows2D;
+    const formatColumns = new Map();
+    for (let i = Math.max(0, baseSchema.headerRowIdx); i < baseSchema.dataStartRow; i++) {
+      (rows2D[i] || []).forEach((cell, col) => {
+        const key = String(cell ?? "").toLowerCase().replace(/[\s_-]/g, "");
+        if (/^(?:bustype|v?frameformat|frametype|can(type|format)|总线类型|帧格式|帧类型)$/.test(key)) formatColumns.set(col, key);
+        if (/^(?:canfd|isfd|fd|iscanfd|是否canfd)$/.test(key)) formatColumns.set(col, "flag");
+      });
+    }
     const colMap = baseSchema.colMap;
     const ecuCols = baseSchema.ecuCols || [];
     const initIsPhysical = Boolean(baseSchema.initIsPhysical);
@@ -5297,6 +5357,17 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         }
       }
 
+      if (currentMsg && !currentMsg.frameIssue && !(filterStrike && isRowStruck)) {
+        const formats = [rawFrameType, rawMsgType];
+        for (const [col, field] of formatColumns) {
+          const value = String(row[col] ?? "").trim();
+          if (field === "vframeformat" && /^(14|15)$/.test(value)) formats.push("VFrameFormat=" + value + "（可能为 CAN FD）");
+          else if (field === "flag" && /^(1|true|y|yes|是|✓|√)$/i.test(value)) formats.push("CAN FD");
+          else formats.push(value);
+        }
+        const fd = formats.find(isFdFormat);
+        if (fd) currentMsg.frameIssue = { row: r + 1, reason: "表格帧标记 " + fd };
+      }
       if (isPureMsgHeader) continue;
 
       if (rawSigName || hasSigPosOrLen) {
@@ -5747,7 +5818,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       state.isSymDirty = false;
       return;
     }
-    const missing = missingLayoutIssue(msgs);
+    const missing = frameExportIssue(msgs) || missingLayoutIssue(msgs);
     if (missing) {
       if (!draft || !Object.hasOwn(draft, "dbc")) {
         state.dbcEditorText = "// 暂停 DBC 预览：" + missing;
@@ -6293,7 +6364,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
   }
 
   function firstConversionIssue(msgs, target) {
-    const missing = missingLayoutIssue(msgs);
+    const missing = frameExportIssue(msgs) || missingLayoutIssue(msgs);
     if (missing) return missing;
     const frames = new Set();
     for (const msg of msgs) {
@@ -6380,6 +6451,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         }
       };
       const stop = reason => "「" + sheet + "」" + reason;
+      const frameIssue = frameExportIssue(msgs);
+      if (frameIssue) return stop(frameIssue);
       if (draft && Object.keys(draft).some(k => k !== target)) return stop("有未同步源码，请先解析同步至表格");
       if (draft && Object.hasOwn(draft, target)) {
         try {
@@ -7768,7 +7841,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
           const f = getActiveFile();
           const ver = computeTableDbcTableVerification();
           if (!f || !ver) return;
-          if (ver.mismatchCount || !allowExport("roundtrip")) { showToast("error", "请先处理差异并同步源码"); return; }
+          if (!allowExport("roundtrip")) return;
+          if (ver.mismatchCount) { showToast("error", "请先处理差异并同步源码"); return; }
           try {
             const xlsxBytes = await buildXlsxBytes([{ name: `${ver.sheetName}_DBC还原`, rows: ver.regeneratedRows2D }]);
             const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc|sym)$/i, "");
@@ -8154,6 +8228,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const btnSync = document.getElementById("btnSyncDbcToTable");
     if (btnSync) {
       btnSync.onclick = () => {
+        const frameIssue = frameExportIssue(getCurrentMessages());
+        if (frameIssue) { showToast("error", frameIssue); return; }
         if (!(state.codePreviewFormat === "sym" ? state.isSymDirty : state.isDbcDirty) &&
             !allowExport(state.codePreviewFormat)) return;
         const isSymMode = state.codePreviewFormat === "sym";

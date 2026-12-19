@@ -18,7 +18,7 @@ const api = runInNewContext(
   section('createPresetSheets', '   * 4. CAN 位序算法').split('\n  /*')[0] +
   section('normalizeByteOrder', '   * 5. 全局状态管理').replace(/\n  \/\*[^/]*$/, '') +
   section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
-  '(function () { let msgs; return { muxCycleIssue, parseSymToMessages, generateSymFromMessages, createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, parseSheetWithSchema, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
+  '(function () { let msgs; return { frameExportIssue, muxCycleIssue, parseSymToMessages, generateSymFromMessages, createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, parseSheetWithSchema, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
 );
 
 const standardFixture = String.raw`BU_: TX ECU_A ECU_B
@@ -348,4 +348,39 @@ test('SYM repeated selector values report both lines and retain compatible varia
   assert.equal(msg.signals.filter(s=>s.mux==='m1').length, 2);
   assert.equal(api.parseSymToMessages(input.replace('01h','2'))[0].symNotices, undefined);
   assert.throws(()=>api.parseSymToMessages(input.replace('Y unsigned','X signed')), /属性冲突/);
+});
+
+test('FD guard resolves local enum order, defaults and explicit overrides without flagging unused labels', () => {
+  const body = 'BO_ 291 Tile: 8 Vector__XXX\n SG_ A : 0|8@1+ (1,0) [0|255] "" Vector__XXX\n';
+  const def = 'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN_FD","StandardCAN";\n';
+  const check = extra => api.frameExportIssue(api.parseDbcToMessages(body+extra));
+  assert.equal(check(def),'');
+  assert.equal(check(def+'BA_ "VFrameFormat" BO_ 291 1;'),'');
+  assert.match(check(def+'BA_ "VFrameFormat" BO_ 291 0;'),/第 4 行.*StandardCAN_FD/);
+  assert.match(check('BA_ "VFrameFormat" BO_ 291 14;'),/枚举未解析/);
+  assert.match(check('BA_ "VFrameFormat" BO_ 291 "StandardCAN_FD";'),/CAN FD/);
+  const defaults = 'BA_DEF_DEF_ "VFrameFormat" "StandardCAN_FD";\n';
+  assert.match(check(defaults),/CAN FD/);
+  assert.equal(check(def+defaults+'BA_ "VFrameFormat" BO_ 291 1;'),'');
+  assert.equal(check('CM_ BO_ 291 "CAN FD";'),'');
+});
+
+test('FD flag on a later signal row blocks the containing frame, not signal names or negative flags', () => {
+  const rows = [['Message','Message ID','Frame Type','Signal','Start Bit','Bit Length','Byte Order','DLC','CAN FD'],
+    ['Tile','0x123','Standard','CANFD',0,8,'Intel',8,'No'],
+    ['Tile','0x123','Standard','B',8,8,'Intel',8,'0']];
+  assert.equal(api.frameExportIssue(api.parseRowsToMessages(rows)),'');
+  rows[2][8]='Yes';
+  assert.match(api.frameExportIssue(api.parseRowsToMessages(rows)),/第 3 行.*CAN FD/);
+});
+
+test('spreadsheet numeric VFrameFormat warns for FD codes, preserving classic codes', () => {
+  const cols = ['Message','Message ID','Frame Type','Signal','Start Bit','Bit Length','Byte Order','DLC','VFrameFormat'];
+  for (const value of [0,1,14,15]) {
+    const type = value % 2 ? 'Extended' : 'Standard';
+    const rows = [cols,['Tile','0x123',type,'A',0,8,'Intel',8,value]];
+    const issue = api.frameExportIssue(api.parseRowsToMessages(rows));
+    if (value >= 14) assert.match(issue, /第 2 行.*VFrameFormat=.*CAN FD/);
+    else assert.equal(issue, '');
+  }
 });
