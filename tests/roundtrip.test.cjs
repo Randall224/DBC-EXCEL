@@ -18,7 +18,7 @@ const api = runInNewContext(
   section('createPresetSheets', '   * 4. CAN 位序算法').split('\n  /*')[0] +
   section('normalizeByteOrder', '   * 5. 全局状态管理').replace(/\n  \/\*[^/]*$/, '') +
   section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
-  '(function () { let msgs; return { parseSymToMessages, generateSymFromMessages, createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, parseSheetWithSchema, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
+  '(function () { let msgs; return { muxCycleIssue, parseSymToMessages, generateSymFromMessages, createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, parseSheetWithSchema, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
 );
 
 const standardFixture = String.raw`BU_: TX ECU_A ECU_B
@@ -292,4 +292,39 @@ test('invalid matrix fields retain source row diagnostics even for skipped zero-
     row[col] = value;
     assert.ok(api.parseSheetWithSchema([cols,row]).rowAnomalies.some(x=>x.excelRow===2), String(value));
   }
+});
+
+test('missing layout stays blank, zero is valid and the first explicit DLC wins', () => {
+  const header = ['Message','Message ID','Frame Type','Signal','Start Bit','Bit Length','Byte Order','DLC','Factor','Offset','Data Type'];
+  const a = ['Tile','0x123','Standard','A',0,8,'Intel','',1,0,'Signed'];
+  const b = ['Tile','0x123','Standard','B',8,8,'Intel',2,1,0,'Signed'];
+  const parse = (...rows) => api.parseSheetWithSchema([header, ...rows]);
+  const msg = parse(a,b).messages[0];
+  assert.equal(msg.dlc, 2);
+  assert.equal(msg.signals[0].startBit, 0);
+  assert.equal(parse(a.with(4,''),b).messages[0].signals[0].startBit, '');
+  assert.equal(parse(a,b.with(5,'')).messages[0].signals[1].length, '');
+  for (const row of [b, b.with(0,'').with(1,'').with(2,'')]) {
+    const {rowAnomalies} = parse(a.with(7,8),row);
+    assert.ok(rowAnomalies.some(x => x.excelRow === 3 && /DLC 2.*第 2 行.*DLC 8/.test(x.detail)));
+  }
+  assert.equal(parse(a.with(7,0),b).messages[0].dlc, 0);
+});
+
+test('mux dependency checks allow shared parents and detect self and indirect cycles', () => {
+  const root = {name:'Top', mux:'M', sourceLine:2};
+  const branch = (name, row, parent) => ({name, excelRow:row, mux:'m1M', muxRules:[[parent,'1-1']]});
+  const a = branch('A',3,'Top');
+  const b = branch('B',4,'A');
+  const c = branch('C',5,'A');
+  const msg = {name:'Box', signals:[root,a,b,c]};
+  assert.equal(api.muxCycleIssue(msg),'');
+  a.muxRules = [['Top','0-0'],['C','2-2']];
+  assert.match(api.muxCycleIssue(msg),/循环.*A.*第 3 行.*C.*第 5 行.*A/);
+  a.muxRules = [['A','1-1']];
+  assert.match(api.muxCycleIssue(msg),/自引用.*A.*第 3 行/);
+  assert.equal(api.muxCycleIssue({name:'Other', signals:[root,branch('A',3,'Top')]}),'');
+  assert.match(api.muxCycleIssue({name:'Implicit', signals:[
+    {...root,muxRules:[['Sub','1-1']]}, {name:'Sub',mux:'m1M'}
+  ]}), /循环.*Top.*Sub.*Top/);
 });
