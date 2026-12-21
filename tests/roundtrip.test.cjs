@@ -18,7 +18,7 @@ const api = runInNewContext(
   section('createPresetSheets', '   * 4. CAN 位序算法').split('\n  /*')[0] +
   section('normalizeByteOrder', '   * 5. 全局状态管理').replace(/\n  \/\*[^/]*$/, '') +
   section('computeDiagnostics', '   * 7. 文件导入').split('\n  /*')[0] +
-  '(function () { let msgs; return { createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, parseSheetWithSchema, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
+  '(function () { let msgs; return { frameExportIssue, muxCycleIssue, parseSymToMessages, generateSymFromMessages, createPresetSheets, sampleDbc: SAMPLE_DBC_TEXT, parseDbcToMessages, parseRowsToMessages: (rows) => parseSheetWithSchema(rows).messages, parseSheetWithSchema, generateDbcFromMessages, messagesToSheetRows, parseCsvTo2D, rowsToCsvString, lint(input) { globalThis.getCurrentMessages = () => input; return computeDiagnostics(); } }; })()'
 );
 
 const standardFixture = String.raw`BU_: TX ECU_A ECU_B
@@ -192,4 +192,195 @@ test('bitfield value descriptions become enum options keyed by bit value', () =>
   // Range descriptions stay a single explicit entry, not 64 expanded options.
   sig.valDesc = '00: 无编号\n01-64: PTC 编号 (PTC_1 为1)';
   assert.match(api.generateDbcFromMessages(msgs, 'test'), /VAL_ 291 Temperature 0 "无编号" ;/);
+});
+
+test('explicit decimal IDs and mixed byte orders override column heuristics', () => {
+  const rows = [
+    ['Message', 'Message ID (DEC)', 'Frame Type', 'Signal', 'Start Bit', 'Bit Length', 'Byte Order', 'Scale Factor'],
+    ['Tile', 291, 'Standard', 'Index', 0, 8, 'Intel', 1],
+    ['Tile', 291, 'Standard', 'Shade', 15, 8, 'Motorola', 1e-10],
+    ['Panel', 12345678, 'Extended', 'Gain', 0, 8, 'Intel', 1]
+  ];
+  const parsed = api.parseSheetWithSchema(rows);
+  const dbc = api.generateDbcFromMessages(parsed.messages, 'synthetic');
+  assert.match(dbc, /BO_ 291 Tile:/);
+  assert.match(dbc, /BO_ 2159829326 Panel:/);
+  assert.match(dbc, /Shade : 15\|8@0\+ \(1e-10,/);
+  assert.ok(parsed.messages[0].signals[1].max > 0);
+  rows[1][1] = rows[2][1] = '0x00000123';
+  assert.equal(api.parseRowsToMessages(rows)[0].frameType, 'Standard');
+  for (const bad of ['wrong','0x20000123','-1','1.5','0x800']) {
+    rows[1][1] = bad;
+    assert.ok(api.parseSheetWithSchema(rows).rowAnomalies.some(x => x.kind === 'invalid_id' && x.excelRow === 2));
+  }
+});
+
+function symRoundtrip(body, mode = 'hierarchical') {
+  const msgs = api.parseSymToMessages('FormatVersion=6.0\nTitle="Tiles"\n' + body);
+  const rows = api.messagesToSheetRows(msgs, mode);
+  const parsed = api.parseRowsToMessages(api.parseCsvTo2D(api.rowsToCsvString(rows)));
+  return api.generateSymFromMessages(parsed, 'Tiles').replace(/\r/g,'');
+}
+test('SYM shared definitions and direction survive both CSV layouts', () => {
+  const body = '{SIGNALS}\nSig=Level unsigned 8 /f:0.5\n{SEND}\n[Tile]\nID=123h\nLen=2\nSig=Level 0\n{RECEIVE}\n[Panel]\nID=124h\nLen=2\nSig=Level 8';
+  for (const layout of ['flat','hierarchical']) {
+    const out = symRoundtrip(body, layout);
+    assert.match(out,/Sig=Level unsigned 8 \/f:0\.5/);
+    assert.match(out,/\{SEND\}[\s\S]*Sig=Level 0[\s\S]*\{RECEIVE\}[\s\S]*Sig=Level 8/);
+  }
+});
+test('SYM branch sets survive table conversion and bad definitions fail with line numbers', () => {
+  const head = '{SENDRECEIVE}\n[Tile]\nID=123h\nLen=2\n';
+  const branches = 'Mux=Page_A 0,8 0Ah\nVar=X unsigned 8,8\n[Tile]\nLen=2\nMux=Page_B 0,8 0Bh\nVar=X unsigned 8,8\n[Tile]\nLen=2\nMux=Page_C 0,8 10h\nVar=Y unsigned 8,8';
+  const out = symRoundtrip(head+branches);
+  assert.equal((out.match(/Var=X /g)||[]).length,2);
+  assert.deepEqual([...out.matchAll(/^Mux=\S+ 0,8 (\d+)/gm)].map(m=>m[1]),['10','11','16']);
+  for (const bad of [head.replace('123h','123h-125h'),head+'Sig=Missing 0',head+branches.replace('Len=2','Len=8'),head+branches.replace('X unsigned','X signed')]) {
+    assert.throws(() => symRoundtrip(bad), /SYM 第 \d+ 行/);
+  }
+});
+
+test('DBC line boundaries, multiline mux and signed defaults', () => {
+  const input = 'BO_ 12 Show: 2 Tx__A\n SG_ Page M : 0 | 8 @ 1+ (1,0) [0|255] "" Tx_A\n SG_ Tint m1 : 8|8@1- (1,0) [-128|127] "" Tx_A\n' +
+    'CM_ SG_ 12 Tint "sample\nBO_ 13 Extra: 0 Tx\nend";\nBA_DEF_DEF_ "GenMsgCycleTime" 50;\nBA_DEF_DEF_ "GenSigStartValue" 4;\nBA_ "GenSigStartValue" SG_ 12 Tint -1.25e+0;\nSG_MUL_VAL_ 12 Tint Page 1-2,\n7-9;';
+  const msgs = api.parseDbcToMessages(input);
+  assert.equal(msgs.length,1);
+  const out = api.generateDbcFromMessages(api.parseRowsToMessages(api.messagesToSheetRows(msgs, 'flat')), 'Synthetic');
+  assert.match(out,/BU_: Tx__A Tx_A/);
+  assert.match(out,/GenMsgCycleTime" BO_ 12 50;/);
+  assert.match(out,/GenSigStartValue" SG_ 12 Page 4;/);
+  assert.match(out,/GenSigStartValue" SG_ 12 Tint -1.25;/);
+  assert.match(out,/SG_MUL_VAL_ 12 Tint Page 1-2, 7-9;/);
+  assert.throws(()=>api.parseDbcToMessages('BO_ 11 Alpha: 2 Tx\nBO_ 12 Bad: 8\n SG_ Tint : 8|8@1+ (1,0) [0|255] "" Tx'), /第 2 行/);
+});
+
+test('overlap checks compare selector ranges, including an ordinary branch', () => {
+  const msgs = api.parseDbcToMessages('BO_ 42 Lamp: 2 Tx\n SG_ Page M : 0|8@1+ (1,0) [0|255] "" Rx\n SG_ X m1 : 8|8@1+ (1,0) [0|255] "" Rx\n SG_ Y m3 : 8|8@1+ (1,0) [0|255] "" Rx\nSG_MUL_VAL_ 42 X Page 1-2, 4-5;');
+  assert.equal(api.lint(msgs).overlapCount, 0);
+  msgs[0].signals[2].mux = 'm2';
+  assert.equal(api.lint(msgs).overlapCount, 8);
+});
+
+test('SYM refuses changed enum keys, contradictory cycles and ambiguous branch expansion', () => {
+  const body = '{SENDRECEIVE}\n[Demo]\nID=123h\nLen=1\nVar=X unsigned 0,8 /e:Codes';
+  const enums = '{ENUMS}\nEnum=Codes(1="On", 2="Off")\n';
+  assert.match(symRoundtrip(enums+body), /1="On", 2="Off"/);
+  for (const bad of ['256="Off"', '1="Off"', '2="On"', 'junk']) {
+    assert.throws(() => symRoundtrip(enums.replace('2="Off"',bad)+body), /枚举/);
+  }
+  assert.throws(() => symRoundtrip(body.replace(' /e:Codes','\nCycleTime=5\nCycleTime=7')), /周期/);
+  const msgs = api.parseDbcToMessages('BO_ 33 Box: 2 Tx\n SG_ Mode M : 0|8@1+ (1,0) [0|255] "" Rx\n SG_ X m1 : 8|8@1+ (1,0) [0|255] "" Rx\nSG_MUL_VAL_ 33 X Mode 1-5;');
+  assert.throws(() => api.generateSymFromMessages(msgs,'Test'), /公共变量/);
+});
+test('SYM description cannot silently change byte order or scale', () => {
+  const msg = api.parseSymToMessages('{SEND}\n[Tile]\nID=123h\nLen=1\nVar=X unsigned 0,8 /ln:"note -m /f:5 end" /f:0.5')[0];
+  assert.equal(msg.signals[0].format, 'Intel');
+  assert.equal(msg.signals[0].factor, 0.5);
+});
+
+test('malformed metadata and unsupported extra transmitters cannot disappear', () => {
+  const dbc = 'BO_ 23 Tile: 1 Tx\n SG_ A : 0|8@1+ (1,0) [0|255] "" Rx\n';
+  for (const bad of ['VAL_ 23 A 0 "Off" 1 ;','VAL_ 23 A 1 "On" 1 "Off";','VAL_ 23 Unknown 1 "On";',
+      'SIG_VALTYPE_ 23 A : 4;', 'SIG_VALTYPE_ 23 A : 3;', 'BO_TX_BU_ 23 : Tx,Tx2;']) {
+    assert.throws(()=>api.parseDbcToMessages(dbc + bad), /第 3 行|重复|不支持|找不到/);
+  }
+});
+test('invalid matrix fields retain source row diagnostics even for skipped zero-length signals', () => {
+  const cols = ['Message','Message ID','Frame Type','Signal','Start Bit','Bit Length','Byte Order','DLC','Factor','Offset','Data Type'];
+  for (const [col,value] of [[4,-1],[5,0],[5,-1],[6,'unknown'],[7,65]]) {
+    const row = ['Tile','0x123','Standard','Shade',0,8,'Intel',8,1,0,'Signed'];
+    row[col] = value;
+    assert.ok(api.parseSheetWithSchema([cols,row]).rowAnomalies.some(x=>x.excelRow===2), String(value));
+  }
+});
+
+test('missing layout stays blank, zero is valid and the first explicit DLC wins', () => {
+  const header = ['Message','Message ID','Frame Type','Signal','Start Bit','Bit Length','Byte Order','DLC','Factor','Offset','Data Type'];
+  const a = ['Tile','0x123','Standard','A',0,8,'Intel','',1,0,'Signed'];
+  const b = ['Tile','0x123','Standard','B',8,8,'Intel',2,1,0,'Signed'];
+  const parse = (...rows) => api.parseSheetWithSchema([header, ...rows]);
+  const msg = parse(a,b).messages[0];
+  assert.equal(msg.dlc, 2);
+  assert.equal(msg.signals[0].startBit, 0);
+  assert.equal(parse(a.with(4,''),b).messages[0].signals[0].startBit, '');
+  assert.equal(parse(a,b.with(5,'')).messages[0].signals[1].length, '');
+  for (const row of [b, b.with(0,'').with(1,'').with(2,'')]) {
+    const {rowAnomalies} = parse(a.with(7,8),row);
+    assert.ok(rowAnomalies.some(x => x.excelRow === 3 && /DLC 2.*第 2 行.*DLC 8/.test(x.detail)));
+  }
+  assert.equal(parse(a.with(7,0),b).messages[0].dlc, 0);
+});
+
+test('mux dependency checks allow shared parents and detect self and indirect cycles', () => {
+  const root = {name:'Top', mux:'M', sourceLine:2};
+  const branch = (name, row, parent) => ({name, excelRow:row, mux:'m1M', muxRules:[[parent,'1-1']]});
+  const a = branch('A',3,'Top');
+  const b = branch('B',4,'A');
+  const c = branch('C',5,'A');
+  const msg = {name:'Box', signals:[root,a,b,c]};
+  assert.equal(api.muxCycleIssue(msg),'');
+  a.muxRules = [['Top','0-0'],['C','2-2']];
+  assert.match(api.muxCycleIssue(msg),/循环.*A.*第 3 行.*C.*第 5 行.*A/);
+  a.muxRules = [['A','1-1']];
+  assert.match(api.muxCycleIssue(msg),/自引用.*A.*第 3 行/);
+  assert.equal(api.muxCycleIssue({name:'Other', signals:[root,branch('A',3,'Top')]}),'');
+  assert.match(api.muxCycleIssue({name:'Implicit', signals:[
+    {...root,muxRules:[['Sub','1-1']]}, {name:'Sub',mux:'m1M'}
+  ]}), /循环.*Top.*Sub.*Top/);
+});
+
+test('SYM length provenance distinguishes implicit, inherited and explicit zero', () => {
+  const head = '{SENDRECEIVE}\n[Tile]\nID=123h\n';
+  const [implicit] = api.parseSymToMessages(head+'Var=X unsigned 0,8');
+  assert.equal(implicit.dlc, 8);
+  assert.match(implicit.symNotices[0], /第 2 行.*默认值 8/);
+  const [empty] = api.parseSymToMessages(head+'Len=0');
+  assert.equal(empty.dlc, 0);
+  assert.equal(empty.symNotices, undefined);
+  const [inherited] = api.parseSymToMessages(head+'Mux=P_1 0,8 1\nVar=X unsigned 8,8\n[Tile]\nLen=2\nMux=P_2 0,8 2\nVar=Y unsigned 8,8');
+  assert.match(inherited.symNotices[0], /第 2 行.*第 7 行.*2 字节/);
+});
+
+test('SYM repeated selector values report both lines and retain compatible variables', () => {
+  const input = '{SENDRECEIVE}\n[Tile]\nID=123h\nLen=3\nMux=P_1 0,8 1\nVar=X unsigned 8,8\n[Tile]\nLen=3\nMux=Alt 0,8 01h\nVar=Y unsigned 16,8';
+  const [msg] = api.parseSymToMessages(input);
+  assert.match(msg.symNotices[0], /选择值 1.*第 5 行.*第 9 行.*合并/);
+  assert.equal(msg.signals.filter(s=>s.mux==='m1').length, 2);
+  assert.equal(api.parseSymToMessages(input.replace('01h','2'))[0].symNotices, undefined);
+  assert.throws(()=>api.parseSymToMessages(input.replace('Y unsigned','X signed')), /属性冲突/);
+});
+
+test('FD guard resolves local enum order, defaults and explicit overrides without flagging unused labels', () => {
+  const body = 'BO_ 291 Tile: 8 Vector__XXX\n SG_ A : 0|8@1+ (1,0) [0|255] "" Vector__XXX\n';
+  const def = 'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN_FD","StandardCAN";\n';
+  const check = extra => api.frameExportIssue(api.parseDbcToMessages(body+extra));
+  assert.equal(check(def),'');
+  assert.equal(check(def+'BA_ "VFrameFormat" BO_ 291 1;'),'');
+  assert.match(check(def+'BA_ "VFrameFormat" BO_ 291 0;'),/第 4 行.*StandardCAN_FD/);
+  assert.match(check('BA_ "VFrameFormat" BO_ 291 14;'),/枚举未解析/);
+  assert.match(check('BA_ "VFrameFormat" BO_ 291 "StandardCAN_FD";'),/CAN FD/);
+  const defaults = 'BA_DEF_DEF_ "VFrameFormat" "StandardCAN_FD";\n';
+  assert.match(check(defaults),/CAN FD/);
+  assert.equal(check(def+defaults+'BA_ "VFrameFormat" BO_ 291 1;'),'');
+  assert.equal(check('CM_ BO_ 291 "CAN FD";'),'');
+});
+
+test('FD flag on a later signal row blocks the containing frame, not signal names or negative flags', () => {
+  const rows = [['Message','Message ID','Frame Type','Signal','Start Bit','Bit Length','Byte Order','DLC','CAN FD'],
+    ['Tile','0x123','Standard','CANFD',0,8,'Intel',8,'No'],
+    ['Tile','0x123','Standard','B',8,8,'Intel',8,'0']];
+  assert.equal(api.frameExportIssue(api.parseRowsToMessages(rows)),'');
+  rows[2][8]='Yes';
+  assert.match(api.frameExportIssue(api.parseRowsToMessages(rows)),/第 3 行.*CAN FD/);
+});
+
+test('spreadsheet numeric VFrameFormat warns for FD codes, preserving classic codes', () => {
+  const cols = ['Message','Message ID','Frame Type','Signal','Start Bit','Bit Length','Byte Order','DLC','VFrameFormat'];
+  for (const value of [0,1,14,15]) {
+    const type = value % 2 ? 'Extended' : 'Standard';
+    const rows = [cols,['Tile','0x123',type,'A',0,8,'Intel',8,value]];
+    const issue = api.frameExportIssue(api.parseRowsToMessages(rows));
+    if (value >= 14) assert.match(issue, /第 2 行.*VFrameFormat=.*CAN FD/);
+    else assert.equal(issue, '');
+  }
 });
