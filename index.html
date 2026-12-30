@@ -2213,25 +2213,116 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     return fallback;
   }
 
-  // 当导入的 Excel 仅写了模糊的 "Motorola" 未指明 LSB/MSB 时，根据整字节信号起始位 (8n vs 8n+7) 自动推断
-  function resolveAmbiguousMotorolaInMessage(msg) {
+  // 当导入的 Excel 仅写了模糊的 "Motorola" 未指明 LSB/MSB 时，结合全帧 64-Bit 位图占位冲突度与注释语义物理消歧
+  function resolveAmbiguousMotorolaInMessage(msg, autoCorrections = null) {
+    const signals = msg.signals || [];
+    const ambiguousSigs = signals.filter((s) => s.format === "AMBIGUOUS_MOTOROLA" || !s.format);
+    if (ambiguousSigs.length === 0) {
+      if (msg.format === "AMBIGUOUS_MOTOROLA") msg.format = "Motorola LSB";
+      return;
+    }
+
+    const maxBits = normalizeDlc(msg.dlc) * 8;
+    const exclusive = muxExclusion(signals);
+
+    // 收集同报文内所有已明确字节序信号的占位集合
+    const fixedOccupied = [];
+    for (const sig of signals) {
+      if (sig.format === "AMBIGUOUS_MOTOROLA" || !sig.format) continue;
+      if (sig.startBit === "" || sig.length === "") continue;
+      const occ = getOccupiedBits(sig.startBit, sig.length, sig.format);
+      fixedOccupied.push({ sig, bits: new Set(occ.bits) });
+    }
+
+    // 统计显式整字节信号先验投票（兼容无冲突场景下的常规 Motorola LSB / MSB）
     let lsbVotes = 0, msbVotes = 0;
-    (msg.signals || []).forEach((sig) => {
-      if (sig.format === "Intel" || sig.startBit === "" || sig.length === "") return;
+    for (const sig of signals) {
+      if (sig.format === "Intel" || sig.startBit === "" || sig.length === "") continue;
       const len = Number(sig.length) || 1;
       const sb = Number(sig.startBit) || 0;
       if (len >= 8 && len % 8 === 0) {
         if (sb % 8 === 0) lsbVotes++;
         else if (sb % 8 === 7) msbVotes++;
       }
-    });
-    const resolved = msbVotes > lsbVotes ? "Motorola MSB" : "Motorola LSB";
-    if (msg.format === "AMBIGUOUS_MOTOROLA") msg.format = resolved;
-    (msg.signals || []).forEach((sig) => {
-      if (sig.format === "AMBIGUOUS_MOTOROLA" || !sig.format) {
-        sig.format = resolved;
+    }
+    const defaultFallback = msbVotes > lsbVotes ? "Motorola MSB" : "Motorola LSB";
+
+    for (const sig of ambiguousSigs) {
+      if (sig.startBit === "" || sig.length === "") {
+        sig.format = defaultFallback;
+        continue;
       }
-    });
+      const sb = Number(sig.startBit);
+      const len = Math.max(1, Number(sig.length) || 1);
+      const sByte = Math.floor(sb / 8);
+      const noteText = `${sig.valDesc || ""} ${sig.desc || ""} ${sig.comment || ""}`;
+
+      // 检测注释中是否明确声明「字节N为高位，字节N+1为低位」（顺字节大端惯例）
+      const highByteMatch = noteText.match(/(?:字节|byte)\s*(\d+)\s*(?:为|是|:|：)?\s*(?:高位|高字节|msb)/i);
+      const noteSaysForwardBigEndian = Boolean(
+        (highByteMatch && Number(highByteMatch[1]) === sByte) ||
+        /高字节在前|高位在前|高字节为低地址/i.test(noteText)
+      );
+
+      // 构造候选物理排布方案
+      const candidates = [
+        { key: "lsb", format: "Motorola LSB", startBit: sb, prior: sb % 8 === 0 ? 1.5 : 0 },
+        { key: "msb", format: "Motorola MSB", startBit: sb, prior: sb % 8 === 7 ? 1.5 : 0 }
+      ];
+      // 当写成了 StartBit = StartByte × 8 且跨多字节时，加入顺字节大端候选（MSB 在 StartByte 的 Bit 7，即 sb + 7）
+      if (len > 8 && sb % 8 === 0 && len % 8 === 0) {
+        candidates.push({
+          key: "forward_msb",
+          format: "Motorola MSB",
+          startBit: sb + 7,
+          prior: noteSaysForwardBigEndian ? 5.0 : 0.2
+        });
+      }
+
+      let bestCand = candidates[0];
+      let bestScore = -Infinity;
+      for (const cand of candidates) {
+        const occ = getOccupiedBits(cand.startBit, len, cand.format);
+        let oobCount = 0;
+        let overlapCount = 0;
+        for (const b of occ.bits) {
+          if (b < 0 || b >= maxBits) {
+            oobCount++;
+          } else {
+            for (const other of fixedOccupied) {
+              if (!exclusive(sig, other.sig) && other.bits.has(b)) {
+                overlapCount++;
+                break;
+              }
+            }
+          }
+        }
+        // 物理零越界、零冲突具有绝对最高权重；同等 0 冲突时优先注释语义与常规先验
+        const score = -(oobCount * 1000) - (overlapCount * 100) + cand.prior;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCand = cand;
+        }
+      }
+
+      sig.format = bestCand.format;
+      if (bestCand.startBit !== sb) {
+        sig.origBitPos = String(sb);
+        sig.startBit = bestCand.startBit;
+        sig.startByte = Math.floor(bestCand.startBit / 8);
+        if (Array.isArray(autoCorrections)) {
+          autoCorrections.push(
+            `64-Bit位图字节序消歧：${msg.name}/${sig.name} 原表仅标 "Motorola" 且起始位 ${sb}，按 LSB 反向生长将与低字节冲突/越界，已按顺字节大端校准为 Motorola MSB (Bit ${bestCand.startBit})`
+          );
+        }
+      }
+      const chosenOcc = getOccupiedBits(sig.startBit, len, sig.format);
+      fixedOccupied.push({ sig, bits: new Set(chosenOcc.bits) });
+    }
+
+    if (msg.format === "AMBIGUOUS_MOTOROLA") {
+      syncMessageFormatSummary(msg);
+    }
   }
 
   function syncMessageFormatSummary(msg) {
@@ -3925,8 +4016,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     { key: "sigDesc",    label: "信号描述", exact: ["信号描述", "信号说明", "信号含义", "功能描述", "signaldescription", "description"], substr: ["信号描述", "信号说明", "信号含义", "signaldescription"], excludes: ["value", "值", "msg", "message", "报文"] },
     { key: "factor",     label: "精度/Factor", exact: ["精度", "分辨率", "系数", "因子", "比例因子", "品质因数", "factor", "resolution", "scale", "slope"], substr: ["精度", "分辨率", "比例因子", "品质因数", "factor", "resolution"], excludes: [] },
     { key: "offset",     label: "偏移量/Offset", exact: ["偏移量", "偏移", "offset", "bias"], substr: ["偏移量", "偏移", "offset", "bias"], excludes: [] },
-    { key: "rawMin",     label: "总线最小值(Raw)", exact: ["总线最小值", "原始最小值", "rawmin", "busmin", "signalminvalue"], substr: ["总线最小值", "原始最小值", "mincomputervalue", "signalminvaluehex", "signalminvalue", "rawmin", "busmin"], excludes: ["phy", "physical", "物理"] },
-    { key: "rawMax",     label: "总线最大值(Raw)", exact: ["总线最大值", "总线值最大值", "原始最大值", "rawmax", "busmax", "signalmaxvalue"], substr: ["总线最大值", "总线值最大值", "原始最大值", "maxcomputervalue", "signalmaxvaluehex", "signalmaxvalue", "rawmax", "busmax"], excludes: ["phy", "physical", "物理"] },
+    { key: "rawMin",     label: "总线最小值(Raw)", exact: ["总线最小值", "原始最小值", "rawmin", "busmin", "signalminvalue", "signalminhex", "minhex"], substr: ["总线最小值", "原始最小值", "mincomputervalue", "signalminvaluehex", "signalminhex", "signalminvalue", "rawmin", "busmin"], excludes: ["phy", "physical", "物理"] },
+    { key: "rawMax",     label: "总线最大值(Raw)", exact: ["总线最大值", "总线值最大值", "原始最大值", "rawmax", "busmax", "signalmaxvalue", "signalmaxhex", "maxhex"], substr: ["总线最大值", "总线值最大值", "原始最大值", "maxcomputervalue", "signalmaxvaluehex", "signalmaxhex", "signalmaxvalue", "rawmax", "busmax"], excludes: ["phy", "physical", "物理"] },
     { key: "min",        label: "物理最小值", exact: ["物理最小值", "最小值", "min", "low", "physmin", "physicalmin", "signalminvaluephy"], substr: ["物理最小值", "minphysical", "signalminvaluephy", "signalminvaluephys", "physmin", "physicalmin", "最小值"], excludes: ["computer", "raw", "bus", "hex", "总线", "原始"] },
     { key: "max",        label: "物理最大值", exact: ["物理最大值", "最大值", "max", "high", "physmax", "physicalmax", "signalmaxvaluephy"], substr: ["物理最大值", "maxphysical", "signalmaxvaluephy", "signalmaxvaluephys", "physmax", "physicalmax", "最大值"], excludes: ["computer", "raw", "bus", "hex", "总线", "原始"] },
     { key: "initVal",    label: "初始值/默认值", exact: ["初始值", "默认值", "initialvalue", "initvalue", "init", "startvalue", "default"], substr: ["初始值", "默认值", "defaultvalue", "initialvalue", "initvalue", "startvalue"], excludes: ["error", "invalid", "inactive", "故障", "无效", "非使能"] },
@@ -4588,8 +4679,8 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     ];
     const currentUsedCols = () => new Set([...Object.values(bestMap), ...ecuColSet]);
 
-    // 5A. 强指纹单列推断（优先锁定 sigName 再推断 msgName，并施加行稀疏度与相对列序正交约束，杜绝无表头时 msgName 误抢 sigName）
-    for (const key of ["canId", "msgFormat", "signed", "msgType", "frameType", "sendType", "unit", "valDesc", "dlc", "cycleTime", "sigName", "msgName"]) {
+    // 5A. 全列强指纹单列推断（优先锁定 sigName 再推断 msgName，并覆盖 rawMax/rawMin/invalidVal 等剩余标准列）
+    for (const key of ["canId", "msgFormat", "signed", "msgType", "frameType", "sendType", "unit", "valDesc", "dlc", "cycleTime", "sigName", "msgName", "rawMax", "rawMin", "invalidVal"]) {
       if (bestMap[key] !== undefined) continue;
       const blocked = currentUsedCols();
       let bestC = -1;
@@ -4598,13 +4689,26 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         if (blocked.has(c)) continue;
         if (bestRow >= 0) {
           const rawHdr = cleanHeaderCell((workRows[bestRow] || [])[c]);
-          if (NON_ECU_HDR_KEYWORDS.some((kw) => rawHdr.includes(kw))) continue;
+          if (key !== "invalidVal" && NON_ECU_HDR_KEYWORDS.some((kw) => rawHdr.includes(kw))) continue;
         }
         if (key === "msgName") {
           const pCand = profiles[c];
           if (!pCand.isMsgLevelSparse && bestMap.sigName !== undefined && c > bestMap.sigName) continue;
         }
-        const sc = scoreColumnDataForField(profiles[c], key);
+        let sc = scoreColumnDataForField(profiles[c], key);
+        // 针对 rawMax/rawMin/invalidVal 增加高置信度护栏，避免把无关数值列误绑为总线极值
+        if (key === "rawMax") {
+          const pCand = profiles[c];
+          if (!(pCand.hexLitRate >= 0.7 && pCand.pow2Rate >= 0.45 && pCand.maxNum > 0)) sc = 0;
+          else sc = Math.min(1, 0.72 + pCand.hexLitRate * 0.15 + pCand.pow2Rate * 0.13);
+        } else if (key === "rawMin") {
+          const pCand = profiles[c];
+          if (!(pCand.hexLitRate >= 0.7 && pCand.minNum === 0 && pCand.maxNum === 0)) sc = 0;
+          else sc = 0.82;
+        } else if (key === "invalidVal") {
+          const pCand = profiles[c];
+          if (!(pCand.hexRangeRate >= 0.2 || (pCand.hexLitRate >= 0.8 && pCand.pow2Rate >= 0.7 && bestMap.rawMax !== undefined))) sc = 0;
+        }
         const minThresh = bestRow === -1 ? 0.65 : 0.78;
         if (sc >= minThresh && sc > bestS) {
           bestS = sc;
@@ -5161,9 +5265,21 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       translatedSigNames: 0,
       convertedBitRanges: 0,
       mergedContinuationRows: 0,
+      mergedMsgCommentRows: 0,
       recoveredShiftedRows: 0,
       extractedEcuNodes: ecuCols.length
     };
+
+    // 预构建数据区「跨报文列二维合并注释块」索引（如 A3:F15 覆盖 MsgName~MsgLength 书写中文报文说明）
+    const sheetMerges = Array.isArray(sheetInput) ? [] : (sheetInput?.merges || []);
+    const msgBannerMergeStarts = new Set();
+    if (colMap.msgName !== undefined && sheetMerges.length > 0) {
+      for (const m of sheetMerges) {
+        if (m.r1 >= baseSchema.dataStartRow && m.c1 === colMap.msgName && m.c2 > m.c1) {
+          msgBannerMergeStarts.add(m.r1);
+        }
+      }
+    }
     let rawMsgRows = 0;
     let rawSigRows = 0;
 
@@ -5281,11 +5397,33 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         continue;
       }
 
+      // 通用「新报文准入规则」：新报文应具备新 CAN ID 或至少一项报文级参数（DLC/周期/发送类型/报文类型/发送节点）。
+      // 若已有当前报文，且本行无 CAN ID、无任何其他报文参数（或是跨多列报文属性的合并大框），则该行 MsgName 列文本实为当前报文的中文注释，绝不误拆为无 ID 假报文。
+      const rawMsgDlcCell = getValAtOffset(row, "dlc", 0);
+      const rawMsgCycleCell = getValAtOffset(row, "cycleTime", 0);
+      const rawMsgTxCell = getValAtOffset(row, "txNode", 0);
+      const hasOtherMsgParams = Boolean(rawMsgDlcCell || rawMsgCycleCell || rawSendType || rawMsgType || (rawMsgTxCell && !NON_SR_PLACEHOLDERS.has(rawMsgTxCell.toUpperCase())));
+      const isSameAsCurrentMsgName = Boolean(currentMsg && rawMsgName && (currentMsg.origMsgName === rawMsgName || currentMsg.name === rawMsgName));
+      const isMsgCommentUnderCurrent = Boolean(
+        currentMsg &&
+        !rawCanId &&
+        rawMsgName &&
+        !isSameAsCurrentMsgName &&
+        (msgBannerMergeStarts.has(r) || !hasOtherMsgParams)
+      );
+
+      if (isMsgCommentUnderCurrent) {
+        if (!currentMsg.msgDesc) currentMsg.msgDesc = rawMsgName;
+        else if (!currentMsg.msgDesc.includes(rawMsgName)) currentMsg.msgDesc = `${currentMsg.msgDesc} - ${rawMsgName}`;
+        normStats.mergedMsgCommentRows++;
+      }
+
+      const effectiveHasMsgInfo = hasMsgInfo && !isMsgCommentUnderCurrent;
       // 带信号属性的空布局行仍需进入信号校验，避免被当作报文说明。
       const hasSignalFields = rawSigName && (getVal("signed") || getVal("factor") || getVal("unit") || getVal("mux"));
-      const isPureMsgHeader = hasMsgInfo && !hasSigPosOrLen && !hasSignalFields;
+      const isPureMsgHeader = effectiveHasMsgInfo && !hasSigPosOrLen && !hasSignalFields;
 
-      if (hasMsgInfo) {
+      if (effectiveHasMsgInfo) {
         if (filterStrike && isRowStruck && isPureMsgHeader) {
           skippedStrikeMessages.push({ excelRow: r + 1, canId: rawCanId, msgName: rawMsgName });
           skipCurrentMsgSignals = true;
@@ -5594,7 +5732,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     }
 
     messages.forEach((m) => {
-      resolveAmbiguousMotorolaInMessage(m);
+      resolveAmbiguousMotorolaInMessage(m, baseSchema.autoCorrections);
       syncMessageFormatSummary(m);
     });
 
@@ -7311,6 +7449,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     if (strikeCnt > 0) tags.push({ cls: "", text: `过滤删除线废止项: ${strikeCnt} 行` });
     if (noteCnt > 0) tags.push({ cls: "", text: `跳过表尾/分组说明段落: ${noteCnt} 行` });
     if (ns.mergedContinuationRows > 0) tags.push({ cls: "", text: `合并跨行拆分枚举/描述续行: ${ns.mergedContinuationRows} 行` });
+    if (ns.mergedMsgCommentRows > 0) tags.push({ cls: "", text: `归并跨列/孤立报文注释行: ${ns.mergedMsgCommentRows} 条 (已存入报文注释)` });
     if (ns.convertedBitRanges > 0) tags.push({ cls: "", text: `复合位段/Byte.Bit折算起始位: ${ns.convertedBitRanges} 处` });
     if (ns.extractedEcuNodes > 0) tags.push({ cls: "", text: `提取 S/R 收发矩阵节点: ${ns.extractedEcuNodes} 列` });
     autoCorrs.forEach((c) => tags.push({ cls: "warn", text: `🔍 ${c}` }));
