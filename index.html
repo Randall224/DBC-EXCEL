@@ -6028,6 +6028,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     codePreviewFormat: "dbc", // 'dbc' | 'sym'
     dbcEditorText: "",
     symEditorText: "",
+    symAdaptNotes: [],
     isDbcDirty: false,
     isSymDirty: false,
     searchQuery: "",
@@ -6101,8 +6102,9 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     }
     if (!preserveDirtyFlags || !state.isSymDirty) {
       state.symError = "";
+      state.symAdaptNotes = [];
       try {
-        state.symEditorText = generateSymFromMessages(msgs, `CAN_Protocol_${safeSheet}`);
+        state.symEditorText = generateSymFromMessages(msgs, `CAN_Protocol_${safeSheet}`, state.symAdaptNotes);
       } catch (err) {
         state.symError = err.message;
         state.symEditorText = "// 暂停 SYM 导出：" + err.message;
@@ -6226,7 +6228,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
 
     let sheetMeta = metaOverride;
     if (sheetMeta === undefined) {
-      const af = getActiveFile();
+      const af = typeof getActiveFile === 'function' ? getActiveFile() : null;
       if (af && af.sheetMeta) {
         const hitSheet = Object.keys(af.sheetsData || {}).find((sn) => af.sheetsData[sn] === msgs);
         sheetMeta = hitSheet ? (af.sheetMeta[hitSheet] || null) : null;
@@ -6249,7 +6251,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
       });
     }
     if (sheetMeta) {
-      const activeAnoms = getActiveRowAnomalies(sheetMeta, msgs);
+      const activeAnoms = typeof getActiveRowAnomalies === 'function' ? getActiveRowAnomalies(sheetMeta, msgs) : [];
       activeAnoms.forEach((anom) => {
         const isHard = ["invalid_id", "formula", "invalid_message", "invalid_layout", "invalid_number", "bit_span"].includes(anom.kind);
         if (isHard) overlapCount++;
@@ -8195,6 +8197,7 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
           <span style="font-weight:700;color:var(--emerald);" id="dbcBytesBadge">输出: ${isSymMode ? "UTF-8 BOM (PCAN v6.0 · Enum= 标准语法)" : state.dbcExportEncoding} · ${encResult.bytes.length} Bytes · CRLF</span>
           ${isSymMode ? `<span style="color:var(--text-muted);">解析兼容 v6 Enum= / v5 enum</span>` : ""}
+          ${(isSymMode && state.symAdaptNotes && state.symAdaptNotes.length) ? `<span style="color:var(--amber);" title="${escapeHtml(state.symAdaptNotes.join("\n"))}">⚠ SYM 适配 ${state.symAdaptNotes.length} 项：${escapeHtml(state.symAdaptNotes[0])}${state.symAdaptNotes.length > 1 ? "（悬停看全部）" : ""}</span>` : ""}
           ${encResult.unmappedChars.length > 0 ? `<span style="color:var(--amber);">(${encResult.unmappedChars.length}个罕见符降级为?)</span>` : ""}
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
@@ -9101,14 +9104,18 @@ VAL_ 18 DemoSelection 1 "Hue" 2 "Tempo";`;
     const cleanBase = f.name.replace(/\.(xlsx|xls|csv|dbc|sym)$/i, "");
     const title = `${cleanBase}_${f.activeSheetName || "Sheet1"}`;
     if (!state.isSymDirty && state.symError) { showToast("error", state.symError); return; }
+    const symAdaptNotes = [];
     const symText = (state.isSymDirty && state.symEditorText.trim())
       ? state.symEditorText
-      : generateSymFromMessages(msgs, title);
+      : generateSymFromMessages(msgs, title, symAdaptNotes);
+    if (state.isSymDirty && state.symEditorText.trim()) {
+      try { generateSymFromMessages(msgs, title, symAdaptNotes); } catch (e) { /* allowExport 已拦截硬错误，此处仅收集适配提示 */ }
+    }
     // SYM 采用 UTF-8 BOM (EF BB BF)。
     const utf8BomBytes = new TextEncoder().encode("\uFEFF" + symText);
     const outName = `${title}.sym`;
     downloadBinaryBytes(utf8BomBytes, outName);
-    showToast("success", `已导出 PCAN Symbol v6.0 文件：${outName} (标准 Enum= 语法 · UTF-8 BOM 编码 · ${utf8BomBytes.length} Bytes)`);
+    showToast(symAdaptNotes.length ? "error" : "success", `已导出 PCAN Symbol v6.0 文件：${outName} (标准 Enum= 语法 · UTF-8 BOM 编码 · ${utf8BomBytes.length} Bytes)` + (symAdaptNotes.length ? `；⚠ SYM 适配 ${symAdaptNotes.length} 项：${symAdaptNotes.join("；")}` : ""));
   };
 
   async function downloadEmptyStandardTemplate() {

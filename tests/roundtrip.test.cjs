@@ -215,11 +215,11 @@ test('explicit decimal IDs and mixed byte orders override column heuristics', ()
   }
 });
 
-function symRoundtrip(body, mode = 'hierarchical') {
+function symRoundtrip(body, mode = 'hierarchical', adaptNotesOut = null) {
   const msgs = api.parseSymToMessages('FormatVersion=6.0\nTitle="Tiles"\n' + body);
   const rows = api.messagesToSheetRows(msgs, mode);
   const parsed = api.parseRowsToMessages(api.parseCsvTo2D(api.rowsToCsvString(rows)));
-  return api.generateSymFromMessages(parsed, 'Tiles').replace(/\r/g,'');
+  return api.generateSymFromMessages(parsed, 'Tiles', adaptNotesOut).replace(/\r/g,'');
 }
 test('SYM shared definitions and direction survive both CSV layouts', () => {
   const body = '{SIGNALS}\nSig=Level unsigned 8 /f:0.5\n{SEND}\n[Tile]\nID=123h\nLen=2\nSig=Level 0\n{RECEIVE}\n[Panel]\nID=124h\nLen=2\nSig=Level 8';
@@ -261,16 +261,32 @@ test('overlap checks compare selector ranges, including an ordinary branch', () 
   assert.equal(api.lint(msgs).overlapCount, 8);
 });
 
-test('SYM refuses changed enum keys, contradictory cycles and ambiguous branch expansion', () => {
+test('SYM adapts changed enum keys with notes, refuses contradictory cycles and ambiguous branch expansion', () => {
   const body = '{SENDRECEIVE}\n[Demo]\nID=123h\nLen=1\nVar=X unsigned 0,8 /e:Codes';
   const enums = '{ENUMS}\nEnum=Codes(1="On", 2="Off")\n';
   assert.match(symRoundtrip(enums+body), /1="On", 2="Off"/);
-  for (const bad of ['256="Off"', '1="Off"', '2="On"', 'junk']) {
+  // YJ 2026-12-31 裁定接受放宽：越界键丢弃、重复标签自动编号，但必须经 adaptNotes 提示用户，不得静默
+  const dropNotes = [];
+  const dropped = symRoundtrip(enums.replace('2="Off"','256="Off"')+body, 'hierarchical', dropNotes);
+  assert.match(dropped, /Enum=VtSig_X\(1="On"\)/);
+  assert.doesNotMatch(dropped, /256=/);
+  assert.ok(dropNotes.some((n) => /已忽略越界或重复枚举键 256/.test(n)), dropNotes.join(';'));
+  const renameNotes = [];
+  const renamed = symRoundtrip(enums.replace('2="Off"','2="On"')+body, 'hierarchical', renameNotes);
+  assert.match(renamed, /1="On_1", 2="On_2"/);
+  assert.ok(renameNotes.some((n) => /重复枚举状态名.*_1\/_2/.test(n)), renameNotes.join(';'));
+  // 重复键与残缺枚举仍是硬错误
+  for (const bad of ['1="Off"', 'junk']) {
     assert.throws(() => symRoundtrip(enums.replace('2="Off"',bad)+body), /枚举/);
   }
   assert.throws(() => symRoundtrip(body.replace(' /e:Codes','\nCycleTime=5\nCycleTime=7')), /周期/);
   const msgs = api.parseDbcToMessages('BO_ 33 Box: 2 Tx\n SG_ Mode M : 0|8@1+ (1,0) [0|255] "" Rx\n SG_ X m1 : 8|8@1+ (1,0) [0|255] "" Rx\nSG_MUL_VAL_ 33 X Mode 1-5;');
-  assert.throws(() => api.generateSymFromMessages(msgs,'Test'), /公共变量/);
+  // 同属放宽：覆盖全部已列分支的复用信号展开为各分支变量，回读归并为公共信号，必须经 adaptNotes 提示
+  const muxNotes = [];
+  const expanded = api.generateSymFromMessages(msgs, 'Test', muxNotes);
+  assert.match(expanded, /Mux=Mode_1/);
+  assert.match(expanded, /Mux=Mode_5/);
+  assert.ok(muxNotes.some((n) => /归并为公共信号/.test(n)), muxNotes.join(';'));
 });
 test('SYM description cannot silently change byte order or scale', () => {
   const msg = api.parseSymToMessages('{SEND}\n[Tile]\nID=123h\nLen=1\nVar=X unsigned 0,8 /ln:"note -m /f:5 end" /f:0.5')[0];
